@@ -57,13 +57,13 @@ Each render first deletes any older file at its output path, and the new file ge
 
 `profile` takes about a minute and a half and prints one table for each of these, then all of them as JSON:
 
-- whole requests in each `--isolation`, for inputs of 0.75, 1.5, 3 and 12 seconds, and what that means as a fixed cost plus a cost per second
-- the rendering time of every effect
+- whole requests in each `--isolation`, for inputs of 0.75, 1.5, 3 and 12 seconds
+- the rendering time of every effect except Vocoder, which is silent here
 - requests per second, with one worker and with one per core
 - where a fresh process spends its time
-- the plug-in's own steps, and memory growth
+- memory growth
 
-If `ffmpeg` is installed, its `equalizer` and `chorus` filters run on the same files for scale, with one `ffmpeg` process per request. More `--repeats` give a steadier 95th percentile. Requests that got stuck and were sent again are counted, and their waiting time is included.
+If `ffmpeg` is installed, its `equalizer` and `chorus` filters run on the same files for scale, with one `ffmpeg` process per request. More `--repeats` give a steadier 95th percentile. Each table says how many loads got stuck and whether that time is included.
 
 ## Wire format
 

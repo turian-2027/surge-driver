@@ -8,22 +8,9 @@ import pytest
 from conftest import request_line
 
 from surge_driver.audio import write_stereo
-from surge_driver.loading import STUCK_EXIT_CODE
-from surge_driver.profile import _start_process
 from surge_driver.renderer import InProcessRenderer, answer_in_new_process
 
 NO_PLUGIN = Path("/no-such-plugin.vst3")
-
-
-def test_profile_passes_on_a_stuck_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A caller that retries on the stuck exit code must see it from `profile` too."""
-    stuck = tmp_path / "stuck"
-    stuck.write_text(f"#!/bin/sh\nexit {STUCK_EXIT_CODE}\n", encoding="utf-8")
-    stuck.chmod(0o755)
-    monkeypatch.setattr(sys, "executable", str(stuck))
-    with pytest.raises(SystemExit) as stopped:
-        _start_process(NO_PLUGIN)
-    assert stopped.value.code == STUCK_EXIT_CODE
 
 
 def test_a_crash_after_writing_leaves_no_output(

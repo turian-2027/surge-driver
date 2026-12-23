@@ -103,8 +103,9 @@ class FfmpegCaller:
     def ask(self, effect: str, source: Path, output: Path) -> None:
         """Run one filter and write a float32 WAV file, as this driver does."""
         quiet = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
-        filters = ["-i", str(source), "-af", _FFMPEG_FILTERS[effect], "-c:a", "pcm_f32le"]
-        subprocess.run([*quiet, *filters, str(output)], check=True)
+        read = ["-filter_threads", "1", "-threads", "1", "-i", str(source)]
+        write = ["-af", _FFMPEG_FILTERS[effect], "-c:a", "pcm_f32le", "-threads", "1"]
+        subprocess.run([*quiet, *read, *write, str(output)], check=True)
 
     def close(self) -> None:
         """Nothing keeps running."""
@@ -136,10 +137,9 @@ def write_noise(path: Path, seconds: float) -> None:
     write_stereo(path, noise, RATE_HZ)
 
 
-def profile_requests(plugin_path: Path, repeats: int) -> tuple[list[Row], list[Row]]:
-    """Time single requests at each length, then split them into fixed and per-second cost."""
+def profile_requests(plugin_path: Path, repeats: int) -> list[Row]:
+    """Time single requests at each length."""
     rows: list[Row] = []
-    costs: list[Row] = []
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
         sources = {seconds: folder / f"{seconds}.wav" for seconds in LENGTHS_SECONDS}
@@ -149,23 +149,12 @@ def profile_requests(plugin_path: Path, repeats: int) -> tuple[list[Row], list[R
             with closing(make()) as caller:
                 for effect in _SETTINGS:
                     caller.ask(effect, sources[LENGTHS_SECONDS[0]], folder / "out.wav")
-                    medians = []
                     for seconds, source in sources.items():
                         row = _time_requests(caller, effect, source, folder / "out.wav", repeats)
-                        medians.append(float(row["Median (ms)"]))
                         rows.append(
                             {"Caller": label, "Effect": effect, "Input (s)": seconds, **row}
                         )
-                    slope, fixed = np.polyfit(LENGTHS_SECONDS, medians, 1)
-                    costs.append(
-                        {
-                            "Caller": label,
-                            "Effect": effect,
-                            "Fixed (ms)": round(float(fixed), 1),
-                            "Per second of audio (ms)": round(float(slope), 2),
-                        }
-                    )
-    return rows, costs
+    return rows
 
 
 def _time_requests(caller: Caller, effect: str, source: Path, output: Path, repeats: int) -> Row:
@@ -211,6 +200,7 @@ def _time_batch(make: Callable[[], Caller], effect: str, source: Path, workers: 
 
     with ThreadPoolExecutor(workers) as pool:
         list(pool.map(ask, range(workers)))  # start every worker before the clock
+        stuck_before = sum(caller.stuck_loads for caller in callers)
         start = time.perf_counter()
         list(pool.map(work, range(workers)))
         elapsed = time.perf_counter() - start
@@ -219,12 +209,13 @@ def _time_batch(make: Callable[[], Caller], effect: str, source: Path, workers: 
     return {
         "Requests per second": round(count / elapsed, 1),
         "Requests": count,
-        "Stuck loads": sum(caller.stuck_loads for caller in callers),
+        "Stuck loads": sum(caller.stuck_loads for caller in callers) - stuck_before,
     }
 
 
-def profile_stages(plugin_path: Path, repeats: int) -> list[Row]:
-    """Split the time of a fresh process into stages, for one 3 s Chorus request."""
+def profile_stages(plugin_path: Path, repeats: int) -> tuple[list[Row], int]:
+    """Split the time of a fresh process into stages, and count the stuck loads left out."""
+    stuck = 0
     samples: dict[str, list[float]] = {}
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
@@ -239,6 +230,7 @@ def profile_stages(plugin_path: Path, repeats: int) -> list[Row]:
                 start = time.monotonic()
                 done = subprocess.run(command, input=line, stdout=subprocess.PIPE, text=True)
                 end, code = time.monotonic(), done.returncode
+                stuck += code == STUCK_EXIT_CODE
             done.check_returncode()
             found = json.loads(marks.read_text(encoding="utf-8"))
             spent: dict[str, float] = found["spent"]
@@ -252,4 +244,4 @@ def profile_stages(plugin_path: Path, repeats: int) -> list[Row]:
             }
             for stage, seconds in stages.items():
                 samples.setdefault(stage, []).append(seconds)
-    return [{"Stage": stage, **milliseconds(values)} for stage, values in samples.items()]
+    return [{"Stage": stage, **milliseconds(values)} for stage, values in samples.items()], stuck
