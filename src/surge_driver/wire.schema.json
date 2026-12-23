@@ -44,7 +44,7 @@
     "rendered": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ok", "output_path", "output_sha256", "sample_rate_hz", "frames", "effect", "settings"],
+      "required": ["ok", "output_path", "output_sha256", "sample_rate_hz", "frames", "effect", "settings", "load_attempts"],
       "properties": {
         "ok": {"const": true},
         "output_path": {"type": "string"},
@@ -52,7 +52,8 @@
         "sample_rate_hz": {"type": "integer", "minimum": 1},
         "frames": {"type": "integer", "minimum": 1, "description": "Input frames plus the tail."},
         "effect": {"type": "string"},
-        "settings": {"type": "array", "items": {"$ref": "#/$defs/effective_setting"}, "description": "Every setting the effect uses, as rendered."}
+        "settings": {"type": "array", "items": {"$ref": "#/$defs/effective_setting"}, "description": "Every setting the effect uses, as rendered."},
+        "load_attempts": {"type": "integer", "minimum": 1, "description": "Processes started for this render. More than 1 means the plug-in got stuck while loading."}
       }
     },
     "failed": {

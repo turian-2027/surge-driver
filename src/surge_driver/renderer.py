@@ -3,6 +3,7 @@
 import gc
 import subprocess
 import sys
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,12 +11,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from surge_driver.audio import read_stereo, write_stereo
+from surge_driver.loading import STUCK_EXIT_CODE
 from surge_driver.wire import Failed, Rendered, Reply, Request, parse_reply, parse_request, to_line
 
 if TYPE_CHECKING:
     from surge_driver.engine import SurgeEffects
 
 _PROCESS_TIMEOUT_SECONDS = 600
+_LOAD_ATTEMPTS = 3
 
 
 class Isolation(StrEnum):
@@ -74,21 +77,31 @@ class InProcessRenderer:
 
 
 def answer_in_new_process(line: str, plugin_path: Path) -> Reply:
-    """Answer one request line in a new process."""
+    """Answer one request line in a new process.
+
+    A process that gets stuck while loading has not touched any audio yet, so another is started.
+    Each one says so on stderr, and the reply counts them.
+    """
     try:
         request = to_line(parse_request(line))
-        command = [sys.executable, "-m", "surge_driver", "--plugin", str(plugin_path), "render"]
-        done = subprocess.run(
-            command,
-            input=request,
-            stdout=subprocess.PIPE,
-            text=True,
-            timeout=_PROCESS_TIMEOUT_SECONDS,
-            check=False,
-        )
+        for attempt in range(1, _LOAD_ATTEMPTS + 1):
+            done = _run_render(request, plugin_path)
+            if done.returncode != STUCK_EXIT_CODE:
+                break
         reply = parse_reply(done.stdout) if done.stdout else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return Failed(f"{type(error).__name__}: {error}")
     if reply is None or (reply.ok and done.returncode != 0):
         return Failed(f"the render process exited with code {done.returncode}")
-    return reply
+    return replace(reply, load_attempts=attempt) if reply.ok else reply
+
+
+def _run_render(request: str, plugin_path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "surge_driver", "--plugin", str(plugin_path), "render"],
+        input=request,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=_PROCESS_TIMEOUT_SECONDS,
+        check=False,
+    )

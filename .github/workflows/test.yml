@@ -15,7 +15,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -45,11 +45,19 @@ jobs:
             echo "DISPLAY_WRAPPER=xvfb-run -a" >> "$GITHUB_ENV"
           fi
       - run: $DISPLAY_WRAPPER make test
+        timeout-minutes: 5
       - name: Profile
         if: ${{ !cancelled() }}
         run: |
           mkdir -p results
-          $DISPLAY_WRAPPER uv run --locked surge-driver profile | tee results/profile.md
+          # Exit code 75 means the plug-in got stuck while loading; see src/surge_driver/loading.py.
+          for attempt in 1 2 3 4 5; do
+            code=0
+            $DISPLAY_WRAPPER uv run --locked surge-driver profile > results/profile.md || code=$?
+            echo "attempt $attempt: exit code $code"
+            [ "$code" -eq 75 ] || exit "$code"
+          done
+          exit 75
       - name: Show the results
         if: ${{ !cancelled() }}
         run: |

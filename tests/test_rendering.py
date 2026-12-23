@@ -30,22 +30,40 @@ def index_of(settings: tuple[EffectiveSetting, ...], ending: str) -> int:
 
 
 def test_neutral_settings_return_the_input(make_input: MakeInput, tmp_path: Path) -> None:
-    """An alignment, gain or channel mistake in the driver shows up here first."""
+    """An alignment, gain or channel mistake in the driver shows up here first.
+
+    Surge moves Delay's mix a quarter of the way to its setting in each block of 32 samples,
+    starting from the default. So at a mix of 0% the start of the file still holds a little wet
+    sound, and what follows does not.
+    """
     sound = synthetic_sound()
-    source = make_input("neutral", sound)
-    eq = render(request_line(source, tmp_path / "eq.wav", "EQ"))
-    delay = render(request_line(source, tmp_path / "delay.wav", "Delay"))
-    dry = {index_of(delay.settings, "Mix"): 0}
-    render(request_line(source, tmp_path / "delay.wav", "Delay", settings=dry))
-    rows = []
-    differences = []
-    for name, case in (("eq", "EQ, every gain at 0 dB"), ("delay", "Delay, mix at 0%")):
-        output = read_output(tmp_path / f"{name}.wav")
-        differences.append(level_db(output - sound, sound))
-        rows.append({"Case": case, "Difference (dB)": f"{differences[-1]:.1f}"})
+    lead = 4800
+    late_sound = np.pad(sound, ((0, 0), (lead, 0)))
+    source, late_source = make_input("neutral", sound), make_input("late", late_sound)
+    output = tmp_path / "out.wav"
+
+    render(request_line(source, output, "EQ"))
+    eq = level_db(read_output(output) - sound, sound)
+    names = render(request_line(source, output, "Delay")).settings
+    dry = {index_of(names, "Mix"): 0}
+    render(request_line(source, output, "Delay", settings=dry))
+    difference = read_output(output) - sound
+    render(request_line(late_source, output, "Delay", settings=dry))
+    late = level_db(read_output(output) - late_sound, late_sound)
+
+    settled = 64 * 32
+    levels = {
+        "EQ, every gain at 0 dB": eq,
+        "Delay, mix at 0%": level_db(difference, sound),
+        f"Delay, mix at 0%, after the first {settled} samples": level_db(
+            difference[:, settled:], sound[:, settled:]
+        ),
+        "Delay, mix at 0%, with 0.1 s of silence first": late,
+    }
+    rows = [{"Case": case, "Difference (dB)": f"{level:.1f}"} for case, level in levels.items()]
     report("neutral", "Difference from the input at neutral settings", rows)
-    assert eq.frames == RATE_HZ
-    assert max(differences) < -60
+    del levels["Delay, mix at 0%"]
+    assert max(levels.values()) < -120
 
 
 def test_mono_goes_to_both_channels_and_length_is_exact(tmp_path: Path) -> None:

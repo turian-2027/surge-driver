@@ -7,13 +7,22 @@ unless it is on that list.
 import json
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from conftest import level_db, read_output, render, report, request_line, serve, synthetic_sound
+from conftest import (
+    Run,
+    level_db,
+    read_output,
+    render,
+    report,
+    request_line,
+    synthetic_sound,
+    try_serve,
+)
 
 from surge_driver.audio import Audio
 from surge_driver.engine import AIRWINDOWS, BLOCK_FRAMES
@@ -22,9 +31,11 @@ from surge_driver.wire import Rendered
 LISTED: dict[str, list[str]] = json.loads(
     Path(__file__).with_name("repeatable_effects.json").read_text(encoding="utf-8")
 )
-IN_PROCESS = ("fresh-instance", "reset-instance")
-STEPS = ("first", "again", "after a long echo", "after an odd length")
+STEPS = ("First", "Again", "After a long echo", "After an odd length")
 KNOB_RAW = 0.7  # wakes noise and modulation that the defaults leave off
+IDENTICAL = "identical"
+
+Summary = dict[str, dict[str, str]]
 
 
 class Case(NamedTuple):
@@ -35,28 +46,54 @@ class Case(NamedTuple):
 
 
 class Setup(NamedTuple):
-    """The fresh-process renders that everything else is compared with."""
+    """Two fresh-process renders of every case, which everything else is compared with."""
 
     source: Path
     odd_source: Path
     folder: Path
     settings: dict[Case, dict[int, float]]
-    hashes: dict[Case, tuple[str, str]]
+    first: dict[Case, Run]
+    second: dict[Case, Run]
     echo: str
 
+    def output(self, case: Case, attempt: str) -> Path:
+        """Where one render of a case goes."""
+        return _output(self.folder, case, attempt)
 
-def _slug(*parts: str) -> str:
-    return "-".join(parts).replace(" ", "_")
+
+def _output(folder: Path, case: Case, attempt: str) -> Path:
+    return folder / f"{case.effect}-{case.variant}-{attempt}.wav".replace(" ", "_")
 
 
-def _long_echo(source: Path, folder: Path, delay: Rendered) -> str:
-    knobs = {setting.name: setting.index for setting in delay.settings if setting.index % 5 == 0}
+def _problem(run: Run) -> str | None:
+    """Say what went wrong with a run, if anything did."""
+    if run.status != "ok":
+        return run.status
+    errors = [reply.error for reply in run.replies if not isinstance(reply, Rendered)]
+    return f"fails: {errors[0]}" if errors else None
+
+
+def _compare(path: Path, reference: Path) -> str:
+    """Return "identical", or how loud the difference is."""
+    if path.read_bytes() == reference.read_bytes():
+        return IDENTICAL
+    expected = read_output(reference)
+    return f"{level_db(read_output(path) - expected, expected):.1f} dB"
+
+
+def _knobs(run: Run) -> list[int]:
+    settings = [s for reply in run.replies if isinstance(reply, Rendered) for s in reply.settings]
+    return [setting.index for setting in settings if setting.index % 5 == 0]
+
+
+def _long_echo(source: Path, folder: Path) -> str:
+    output = folder / "echo.wav"
+    delay = render(request_line(source, output, "Delay")).settings
     feedback, mix = (
-        next(index for name, index in knobs.items() if name.endswith(ending))
+        next(s.index for s in delay if s.index % 5 == 0 and s.name.endswith(ending))
         for ending in ("Feedback", "Mix")
     )
     settings = {feedback: 0.9, mix: 1.0}
-    output = folder / "echo.wav"
     line = request_line(source, output, "Delay", settings=settings, tail_seconds=2)
     render(line)
     audio = read_output(output)
@@ -72,95 +109,121 @@ def setup(
     folder = tmp_path_factory.mktemp("repeat")
     source = make_input("repeat", synthetic_sound())
     odd_source = make_input("odd", synthetic_sound(47 * BLOCK_FRAMES + 7))
-    settings: dict[Case, dict[int, float]] = {}
-
-    def once(case: Case, attempt: str) -> Rendered:
-        output = folder / f"{_slug(case.effect, case.variant, attempt)}.wav"
-        return render(request_line(source, output, case.effect, settings=settings[case]))
-
-    with ThreadPoolExecutor(4) as pool:
-        settings.update({Case(effect, "defaults"): {} for effect in _effect_names()})
-        defaults = dict(zip(settings, pool.map(lambda c: once(c, "1"), settings), strict=True))
-        moved = {}
-        for case, reply in defaults.items():
-            knobs = [setting.index for setting in reply.settings if setting.index % 5 == 0]
-            # In Airwindows, knob 0 picks one of many effects, which then renames the others.
-            chosen = knobs[:1] if case.effect == AIRWINDOWS else knobs
-            moved[Case(case.effect, f"knobs at {KNOB_RAW}")] = dict.fromkeys(chosen, KNOB_RAW)
-        settings.update(moved)
-        first = defaults | dict(zip(moved, pool.map(lambda c: once(c, "1"), moved), strict=True))
-        second = dict(zip(first, pool.map(lambda c: once(c, "2"), first), strict=True))
-    _report_precision(first, settings)
-    hashes = {case: (first[case].output_sha256, second[case].output_sha256) for case in first}
-    echo = _long_echo(source, folder, first[Case("Delay", "defaults")])
-    return Setup(source, odd_source, folder, settings, hashes, echo)
-
-
-def _effect_names() -> list[str]:
     command = [sys.executable, "-m", "surge_driver", "probe"]
-    names: list[str] = json.loads(subprocess.check_output(command, timeout=120))["effects"]
-    return names
+    effects = json.loads(subprocess.check_output(command, timeout=20))["effects"]
+    settings: dict[Case, dict[int, float]] = {Case(effect, "defaults"): {} for effect in effects}
+
+    def render_all(cases: list[Case], attempt: str) -> dict[Case, Run]:
+        def once(case: Case) -> Run:
+            output = _output(folder, case, attempt)
+            line = request_line(source, output, case.effect, settings=settings[case])
+            return try_serve([line], "fresh-process")
+
+        with ThreadPoolExecutor(4) as pool:
+            return dict(zip(cases, pool.map(once, cases), strict=True))
+
+    first = render_all(list(settings), "1")
+    for case, run in first.items():
+        knobs = _knobs(run)
+        # In Airwindows, knob 0 picks one of many effects, which then renames the others.
+        chosen = knobs[:1] if case.effect == AIRWINDOWS else knobs
+        if chosen:
+            settings[Case(case.effect, f"knobs at {KNOB_RAW}")] = dict.fromkeys(chosen, KNOB_RAW)
+    first |= render_all([case for case in settings if case not in first], "1")
+    second = render_all(list(settings), "2")
+    _report_precision(first, settings)
+    echo = _long_echo(source, folder)
+    return Setup(source, odd_source, folder, settings, first, second, echo)
 
 
-def _report_precision(first: dict[Case, Rendered], settings: dict[Case, dict[int, float]]) -> None:
+def _report_precision(first: dict[Case, Run], settings: dict[Case, dict[int, float]]) -> None:
     rows = []
     for case, asked in settings.items():
-        used = {setting.index: setting.raw for setting in first[case].settings}
-        errors = {index: abs(used[index] - raw) for index, raw in asked.items()}
-        if errors:
-            exact = sum(error < 1e-6 for error in errors.values())
-            rows.append({"Effect": case.effect, "Knobs": len(errors), "Exact to 1e-6": exact,
-                         "Rounded to a step": len(errors) - exact})
+        if not asked or _problem(first[case]):
+            continue
+        (reply,) = first[case].replies
+        assert isinstance(reply, Rendered)
+        used = {setting.index: setting.raw for setting in reply.settings}
+        exact = sum(abs(used.get(index, -1) - raw) < 1e-6 for index, raw in asked.items())
+        rows.append({"Effect": case.effect, "Knobs": len(asked), "Exact to 1e-6": exact,
+                     "Rounded to a step": len(asked) - exact})
     report("precision", f"Knobs that report back the raw value {KNOB_RAW}", rows)
 
 
-def _check_list(mode: str, same: dict[Case, bool]) -> None:
-    effects = {case.effect for case in same}
-    assert set(LISTED[mode]) <= effects, "the list names an effect that does not exist"
-    changed = [case for case, ok in same.items() if not ok and case.effect in LISTED[mode]]
-    assert not changed, f"listed as repeatable for {mode}, but the bytes changed: {changed}"
+@pytest.fixture(scope="module")
+def summary() -> Iterator[Summary]:
+    """One row per effect, reported once every test has filled in its column."""
+    rows: Summary = {}
+    yield rows
+    table = [{"Effect": effect, **columns} for effect, columns in rows.items()]
+    report("repeatability", "Is every render identical? If not, the largest difference", table)
 
 
-def test_fresh_processes(setup: Setup) -> None:
+def _conclude(mode: str, results: dict[Case, list[str]], summary: Summary) -> None:
+    """Add a column to the summary, then fail if a render broke or a listed effect changed."""
+    by_effect: dict[str, list[str]] = {}
+    for case, cells in results.items():
+        by_effect.setdefault(case.effect, []).extend(cells)
+    broken = {}
+    for effect, cells in by_effect.items():
+        levels = [float(cell.split()[0]) for cell in cells if cell.endswith(" dB")]
+        problems = [cell for cell in cells if cell != IDENTICAL and not cell.endswith(" dB")]
+        worst = f"{max(levels):.1f} dB" if levels else IDENTICAL
+        summary.setdefault(effect, {})[mode] = problems[0] if problems else worst
+        if problems:
+            broken[effect] = problems
+    assert not broken, "these renders did not finish"
+    assert set(LISTED[mode]) <= set(by_effect), "the list names an effect that does not exist"
+    changed = [effect for effect in LISTED[mode] if summary[effect][mode] != IDENTICAL]
+    assert not changed, f"listed as repeatable for {mode}, but the bytes changed"
+
+
+def test_fresh_processes(setup: Setup, summary: Summary) -> None:
     """The same request in two new processes should give the same file."""
+    results = {}
     rows = []
-    for case, (one, two) in setup.hashes.items():
-        difference = "-"
-        if one != two:
-            first, second = (
-                read_output(setup.folder / f"{_slug(case.effect, case.variant, attempt)}.wav")
-                for attempt in ("1", "2")
-            )
-            difference = f"{level_db(first - second, first):.1f}"
-        rows.append({"Effect": case.effect, "Settings": case.variant,
-                     "Identical": "yes" if one == two else "no", "Difference (dB)": difference})
+    for case in setup.settings:
+        runs = (setup.first[case], setup.second[case])
+        problems = [problem for run in runs if (problem := _problem(run))]
+        result = problems[0] if problems else _compare(
+            setup.output(case, "2"), setup.output(case, "1")
+        )
+        results[case] = [result]
+        stuck = sum(r.load_attempts - 1 for run in runs for r in run.replies
+                    if isinstance(r, Rendered))
+        rows.append({"Effect": case.effect, "Settings": case.variant, "Second render": result,
+                     "Stuck loads": stuck})
     report("fresh-process", "Two renders in fresh processes", rows)
-    _check_list("fresh-process", {case: one == two for case, (one, two) in setup.hashes.items()})
+    _conclude("fresh-process", results, summary)
 
 
-@pytest.mark.parametrize("mode", IN_PROCESS)
-def test_renders_that_share_a_process(setup: Setup, mode: str) -> None:
+@pytest.mark.parametrize("mode", ["fresh-instance", "reset-instance"])
+def test_renders_that_share_a_process(setup: Setup, summary: Summary, mode: str) -> None:
     """An earlier render must not leak into a later one."""
 
-    def sequence(case: Case) -> list[bool]:
-        output = setup.folder / f"{_slug(case.effect, case.variant, mode)}.wav"
-        same, odd = (
-            request_line(source, output, case.effect, settings=setup.settings[case])
-            for source in (setup.source, setup.odd_source)
-        )
-        echo = json.dumps({**json.loads(setup.echo), "output_path": f"{output}.echo.wav"})
-        replies = serve([same, same, echo, same, odd, same], mode)
-        assert all(isinstance(reply, Rendered) for reply in replies), replies
-        hashes = [reply.output_sha256 for reply in replies if isinstance(reply, Rendered)]
-        return [hashes[i] == setup.hashes[case][0] for i in (0, 1, 3, 5)]
+    def sequence(case: Case) -> Run:
+        def line(source: Path, step: str) -> str:
+            output = setup.output(case, f"{mode}-{step}")
+            return request_line(source, output, case.effect, settings=setup.settings[case])
 
+        echo_output = str(setup.output(case, f"{mode}-echo"))
+        echo = json.dumps({**json.loads(setup.echo), "output_path": echo_output})
+        first, again, after_echo, after_odd = (line(setup.source, step) for step in STEPS)
+        odd = line(setup.odd_source, "odd")
+        return try_serve([first, again, echo, after_echo, odd, after_odd], mode)
+
+    cases = [case for case in setup.settings if not _problem(setup.first[case])]
     with ThreadPoolExecutor(4) as pool:
-        matches = dict(zip(setup.hashes, pool.map(sequence, setup.hashes), strict=True))
+        runs = dict(zip(cases, pool.map(sequence, cases), strict=True))
+    results = {}
     rows = []
-    for case, steps in matches.items():
-        stable = setup.hashes[case][0] == setup.hashes[case][1]
-        cells = ["yes" if ok else "no" if stable else "varies anyway" for ok in steps]
+    for case, run in runs.items():
+        problem = _problem(run)
+        reference = setup.output(case, "1")
+        cells = [problem or _compare(setup.output(case, f"{mode}-{step}"), reference)
+                 for step in STEPS]
+        results[case] = cells
         rows.append({"Effect": case.effect, "Settings": case.variant,
-                     **dict(zip(STEPS, cells, strict=True))})
-    report(mode, f"Same bytes as a fresh process, with {mode}", rows)
-    _check_list(mode, {case: all(steps) for case, steps in matches.items()})
+                     **dict(zip(STEPS, cells, strict=True)), "Stuck loads": run.stuck_loads})
+    report(mode, f"Renders with {mode}, compared with a fresh process", rows)
+    _conclude(mode, results, summary)

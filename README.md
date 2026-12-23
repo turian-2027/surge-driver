@@ -41,6 +41,16 @@ echo '{"input_path": "in.wav", "output_path": "out.wav", "effect": "EQ", "settin
 | `fresh-instance` | a new plug-in instance in the same process |
 | `reset-instance` | the same instance, with a new effect object, then a reset |
 
+## When the plug-in gets stuck
+
+Surge XT Effects 1.4.0 has a race while it loads: now and then its message thread dies and loading never finishes. [loading.py](src/surge_driver/loading.py) explains it. The driver gives loading 5 seconds, then prints a message to stderr and ends that process with exit code 75.
+
+- With `fresh-process`, `serve` then starts another process, up to three in all. `load_attempts` in the reply says how many it took.
+- With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
+- `render`, `probe` and `profile` also exit with code 75.
+
+## Profile
+
 `profile` times loading, resetting and rendering, and measures memory growth.
 
 ## Wire format
@@ -53,7 +63,7 @@ echo '{"input_path": "in.wav", "output_path": "out.wav", "effect": "EQ", "settin
 - **Length:** the output is as long as the input. An echo or reverb that rings on is cut there, unless the request adds silence with `tail_seconds`.
 - **Padding:** Surge works in blocks of 32 samples, so the driver pads the input to a multiple of 32 and trims the output.
 - **Clipping:** the plug-in clips its output at ±2.0.
-- **Start of the file:** some effects glide to their settings over the first moments. If that matters, put silence at the start of the input.
+- **Start of the file:** some effects glide to their settings over the first moments. Delay's mix, for example, takes about 0.04 s to settle from its default. If that matters, put 0.1 s of silence at the start of the input.
 - **Side chain:** the plug-in's side-chain input is not connected. The Vocoder and the Ring Modulator can use it.
 - **File:** the output has a fixed 58-byte header and no metadata, so equal audio gives equal files.
 
