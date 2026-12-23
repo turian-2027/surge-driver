@@ -1,7 +1,7 @@
 """Which effects give the same bytes every time, and from which starting point.
 
-`repeatable_effects.json` lists the effects and settings we rely on. Anything else that varies is only
-reported. A listed render must also be heard: neither silent nor the same as the input.
+`repeatable_effects.json` lists the effects and settings we rely on. Anything else that varies is
+only reported. A listed render must also be heard: neither silent nor the same as the input.
 """
 
 import json
@@ -38,12 +38,15 @@ KNOB_RAW = 0.7  # wakes noise and modulation that the defaults leave off
 IDENTICAL = "identical"
 UNHEARD_DB = -60
 
-# These keep the effect audible in one second: short delays, and Nimbus not frozen while empty.
+SETTLED_FRAMES = 2048  # by then a mix has moved from its default to its setting
+
+# These keep the effect audible in one second. Delays are short, and Nimbus plays recent sound:
+# far back in its buffer, or frozen from the start, there is only silence.
 SPECIAL_KNOBS = {
     "Delay": {"Left": 0.3, "Right": 0.3},
     "Floaty Delay": {"Time": 0.3},
     "Frequency Shifter": {"Time": 0.3},
-    "Nimbus": {"Freeze": 0.0},
+    "Nimbus": {"Freeze": 0.0, "Position": 0.0},
 }
 # Choices that decide whether random numbers are used, with the names the plug-in shows.
 CHOICES = {
@@ -199,7 +202,7 @@ def setup(
 
 
 def _report_precision(first: dict[Case, Run], settings: dict[Case, dict[int, float]]) -> None:
-    rows = {}
+    rows: dict[str, dict[str, str | int]] = {}
     for case, values in settings.items():
         asked = [index for index, raw in values.items() if raw == KNOB_RAW]
         if not asked or _problem(first[case]):
@@ -208,8 +211,13 @@ def _report_precision(first: dict[Case, Run], settings: dict[Case, dict[int, flo
         assert isinstance(reply, Rendered)
         used = {setting.index: setting.raw for setting in reply.settings}
         exact = sum(abs(used.get(index, -1) - KNOB_RAW) < 1e-6 for index in asked)
-        rows.setdefault(case.effect, {"Effect": case.effect, "Knobs": len(asked), "Exact to 1e-6": exact,
-                     "Rounded to a step": len(asked) - exact})
+        row: dict[str, str | int] = {
+            "Effect": case.effect,
+            "Knobs": len(asked),
+            "Exact to 1e-6": exact,
+            "Rounded to a step": len(asked) - exact,
+        }
+        rows.setdefault(case.effect, row)
     report("precision", f"Knobs that report back the raw value {KNOB_RAW}", list(rows.values()))
 
 
@@ -247,7 +255,7 @@ def _conclude(mode: str, results: dict[Case, list[str]], summary: Summary) -> No
 
 def test_fresh_processes(setup: Setup, summary: Summary) -> None:
     """The same request in two new processes should give the same file."""
-    sound = synthetic_sound()
+    sound = synthetic_sound()[:, SETTLED_FRAMES:]
     results = {}
     rows = []
     for case in setup.settings:
@@ -257,7 +265,7 @@ def test_fresh_processes(setup: Setup, summary: Summary) -> None:
             results[case] = problems
             continue
         results[case] = [_compare(runs[1].replies[0], runs[0].replies[0])]
-        output = read_output(setup.output(case, "1"))
+        output = read_output(setup.output(case, "1"))[:, SETTLED_FRAMES:]
         level, change = level_db(output, sound), level_db(output - sound, sound)
         summary[case] = {"Heard": "yes" if min(level, change) > UNHEARD_DB else "no"}
         stuck = sum(
@@ -270,12 +278,12 @@ def test_fresh_processes(setup: Setup, summary: Summary) -> None:
             {
                 "Effect": case.effect,
                 "Settings": case.variant,
-                "Level next to the input (dB)": f"{level:.1f}",
-                "Change to the input (dB)": f"{change:.1f}",
+                "Level (dB)": f"{level:.1f}",
+                "Change (dB)": f"{change:.1f}",
                 "Stuck loads": stuck,
             }
         )
-    report("heard", "How loud each effect is, and how much it changes the input", rows)
+    report("heard", f"Level and change next to the input, after {SETTLED_FRAMES} samples", rows)
     _conclude("fresh-process", results, summary)
 
 
