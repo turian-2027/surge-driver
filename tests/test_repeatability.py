@@ -5,8 +5,6 @@ only reported. A listed render must also be heard: neither silent nor the same a
 """
 
 import json
-import subprocess
-import sys
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,8 +12,11 @@ from typing import NamedTuple
 
 import pytest
 from conftest import (
+    COMPRESSORS,
     Run,
+    airwindows_settings,
     level_db,
+    probe,
     read_output,
     render,
     report,
@@ -27,7 +28,6 @@ from conftest import (
 
 from surge_driver.audio import Audio
 from surge_driver.engine import AIRWINDOWS, BLOCK_FRAMES
-from surge_driver.loading import STUCK_EXIT_CODE
 from surge_driver.wire import Rendered, Reply
 
 LISTED: dict[str, dict[str, list[str]]] = json.loads(
@@ -123,12 +123,7 @@ def _compare(reply: Reply, reference: Reply) -> str:
 
 def _read_knobs(source: Path, folder: Path) -> dict[str, dict[str, int]]:
     """Return every effect's knobs by name, read through one instance."""
-    for _ in range(4):
-        command = [sys.executable, "-m", "surge_driver", "probe"]
-        probe = subprocess.run(command, stdout=subprocess.PIPE, timeout=20, check=False)
-        if probe.returncode != STUCK_EXIT_CODE:
-            break
-    effects = json.loads(probe.stdout)["effects"]
+    effects = probe()["effects"]
     lines = [request_line(source, folder / "knobs.wav", effect) for effect in effects]
     replies = [reply for reply in serve(lines, "reset-instance") if isinstance(reply, Rendered)]
     return {
@@ -145,7 +140,10 @@ def _find(knobs: dict[str, int], ending: str) -> int:
 def _variants(effect: str, knobs: dict[str, int]) -> dict[str, dict[int, float]]:
     """Return the groups of settings to test. Nothing of the input is mixed back in."""
     if effect == AIRWINDOWS:  # knob 0 picks one of many effects, which then renames the others
-        return {"defaults": {}, f"FX at {KNOB_RAW}": {0: KNOB_RAW}}
+        return {
+            f"{inner}, compressing": airwindows_settings(inner, values)
+            for inner, values in COMPRESSORS.items()
+        }
     wet = {index: 1.0 for name, index in knobs.items() if name.endswith("Mix")}
     special = {_find(knobs, ending): raw for ending, raw in SPECIAL_KNOBS.get(effect, {}).items()}
     moved = dict.fromkeys(knobs.values(), KNOB_RAW) | special | wet

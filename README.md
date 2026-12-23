@@ -24,7 +24,7 @@ uv run surge-driver probe --effect EQ
 uv run surge-driver probe --effect EQ --set 0=0.5625
 ```
 
-Each setting has an index, a name, a raw value from 0 to 1 and the text Surge shows for it. Indices that are multiples of 5 are knobs. The four after each knob are its on/off switches: tempo sync, extended range, absolute and deactivated. `probe` lists only the ones the effect uses. In Airwindows, knob 0 picks the inner effect and so changes the other names.
+Each setting has an index, a name, a raw value from 0 to 1 and the text Surge shows for it. Indices that are multiples of 5 are knobs. The four after each knob are its on/off switches: tempo sync, extended range, absolute and deactivated. `probe` lists only the ones the effect uses. In Airwindows, knob 0 picks the inner effect and so changes the other names. `probe --effect Airwindows` lists every inner effect with the raw value that picks it. **Set all of its knobs:** any you leave out do not get that inner effect's own defaults.
 
 Render one file:
 
@@ -79,6 +79,26 @@ If `ffmpeg` is installed, its `equalizer` and `chorus` filters run on the same f
 - **Side chain:** the plug-in's side-chain input is not connected. Vocoder, Ring Modulator and Audio Input can use it.
 - **File:** the output has a fixed 58-byte header and no metadata, so equal audio gives equal files.
 
+## Weak settings
+
+[test_mix.py](tests/test_mix.py) measures these with everything but Mix at its default.
+
+- **Mix at 0:** Chorus, Phaser, Reverb 1, Reverb 2 and Delay return the input, with no delay and no change of level or balance. Phaser, Reverb 1 and Delay start wetter and glide to 0 over the first moments, so put 0.1 s of silence first.
+- **Flanger is different.** Its Mix runs from -100% to 100%, so 0 is a raw value of 0.5. Even there it lowers the level by 4 dB, narrows the stereo image by 9.5 dB and bends loud peaks slightly. Compare a weak Flanger with its own output at a mix of 0, not with the input.
+- **Going weaker:** in all six, 5 dB less Mix takes 5 dB off the effect, down to -40 dB. Only Flanger's first two steps are a little smaller. Mix is a float, so its smallest step is far finer than any audible change.
+
+## Where modulation starts
+
+Chorus, Flanger and Phaser start their modulation at the same phase in every fresh process or instance. At a slow rate, a short sound hears only the first part of the cycle.
+
+- **No knob sets the starting phase.** Silence before the sound does it: at 1 Hz, 0.25 s of silence moves the start on by a quarter of a cycle.
+- **Flanger** spreads four delays evenly over the cycle, so a shift of a quarter or a half sounds the same. Smaller shifts do not.
+- **Phaser** can also stand still: switch its Rate off (the fourth index after the knob) and the Rate knob becomes the phase. Its Depth is 0 by default, which means no modulation at all.
+
+## Compressors
+
+Airwindows holds two that turn loud sound down, Logical and Pressure. [test_compressors.py](tests/test_compressors.py) measures them with a tone. Neither has a knee control. Logical has no release control, and Pressure has one Reaction Speed for attack and release together. Logical's Threshold and Ratio are not the usual ones: at 4:1 and -20 dB, a steady tone at -6 dB comes out 55 dB quieter.
+
 ## Repeatability
 
 The tests render every effect several times and compare the bytes: at its defaults, and with its knobs at 0.7. They use every modulation waveform and every Nimbus mode. **Where an effect has a Mix knob, every test sets it to 100%, so "defaults" there means the defaults with Mix at 100%.** [repeatable_effects.json](tests/repeatable_effects.json) lists the effects and settings that must give the same bytes for each `--isolation`. A listed render must also be audible and differ from the input. **The list covers only the settings tested.**
@@ -94,11 +114,11 @@ These settings use random numbers, found by reading the Surge 1.4.0 source:
 | Tape | the Depth or Variance of its Degrade section is above 0 |
 | Spring Reverb | Chaos is above 0, or Knock is on |
 | Nimbus | Granularizer with Density above its centre or any Spread, and parts of Spectral Madness |
-| Airwindows | some of its effects |
+| Airwindows | some of its inner effects, among them the Compresaturator |
 
 - **Seeds:** Tape and Spring Reverb take theirs from the system's random device. Phaser, Flanger, Neuron, Floaty Delay and Combulator take theirs from the clock. All seven differ on every render.
 - **Nimbus:** its generator always starts the same way, but runs on from one render to the next with `reset-instance`.
-- **Airwindows:** it holds many effects, and the two tested ones changed nothing at these settings. It is not on the list.
+- **Airwindows:** it holds many effects. Only two are tested and on the list, the compressors Logical and Pressure, each at one setting.
 - **Vocoder and Audio Input:** they read a second input, which this driver cannot supply. Surge never clears that memory, so now and then they play whatever was in it. They are not on the list. Without that input, Vocoder is silent when fully wet.
 - **`reset-instance`:** more effects vary, because something from the previous render stays behind.
 

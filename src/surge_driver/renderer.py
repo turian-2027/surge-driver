@@ -68,13 +68,14 @@ class InProcessRenderer:
         engine = self.engine()
         engine.load(request.effect, request.settings, rate)
         output = engine.render(audio, rate)
+        settings = engine.settings()  # read before writing, so that no file is left without a reply
         return Rendered(
             output_path=request.output_path,
             output_sha256=write_stereo(Path(request.output_path), output, rate),
             sample_rate_hz=rate,
             frames=output.shape[1],
             effect=request.effect,
-            settings=engine.settings(),
+            settings=settings,
         )
 
 

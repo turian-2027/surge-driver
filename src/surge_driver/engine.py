@@ -22,6 +22,7 @@ _INITIAL_EFFECT = "Delay"
 AIRWINDOWS = "Airwindows"
 _UNUSED = "-"
 _WAIT_SECONDS = 10.0
+_NAME_STEPS = 2000  # many more than Airwindows has inner effects
 
 
 class PluginError(RuntimeError):
@@ -72,6 +73,18 @@ class SurgeEffects:
             for index, parameter in enumerate(parameters)
             if parameter.name != _UNUSED
         )
+
+    def airwindows_choices(self) -> dict[str, float]:
+        """Every inner effect by name, with a raw value of knob 0 that picks it.
+
+        Airwindows must be loaded.
+        """
+        found: dict[str, list[float]] = {}
+        for step in range(_NAME_STEPS + 1):
+            raw = step / _NAME_STEPS
+            name = self._plugin._parameters[0].get_text_for_raw_value(raw)
+            found.setdefault(name, []).append(raw)
+        return {name: raws[len(raws) // 2] for name, raws in found.items()}
 
     def render(self, audio: Audio, sample_rate_hz: int) -> Audio:
         """Reset the effect and play stereo audio through it. The length stays the same."""
