@@ -25,7 +25,7 @@ from surge_driver.requests_profile import (
     profile_stages,
 )
 
-_MEMORY_RENDERS = 100
+_MEMORY_RENDERS = 50
 _EFFECT_REPEATS = 5
 _EFFECT = "Reverb 2"
 
@@ -134,7 +134,7 @@ def run_profile(plugin_path: Path, repeats: int) -> str:
         "Whole requests, from sending the line to the reply with the file written": requests,
         "Whole requests, split into fixed cost and cost per second of audio": costs,
         f"Rendering alone, {BATCH_SECONDS:g} s of audio, each effect at its defaults": effects,
-        f"Batches of {BATCH_SECONDS:g} s requests": batches,
+        f"Batches of {BATCH_SECONDS:g} s requests (each stuck load costs about 5 s)": batches,
         f"Where a fresh process spends its time, {BATCH_SECONDS:g} s through Chorus": stages,
         f"Steps, using {_EFFECT}": steps,
         f"Memory, one new instance per render, using {_EFFECT}": [memory],

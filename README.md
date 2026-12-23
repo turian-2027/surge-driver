@@ -55,7 +55,7 @@ Each render first deletes any older file at its output path, and the new file ge
 
 ## Profile
 
-`profile` takes about two minutes and prints one table for each of these, then all of them as JSON:
+`profile` takes about a minute and a half and prints one table for each of these, then all of them as JSON:
 
 - whole requests in each `--isolation`, for inputs of 0.75, 1.5, 3 and 12 seconds, and what that means as a fixed cost plus a cost per second
 - the rendering time of every effect

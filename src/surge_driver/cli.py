@@ -36,7 +36,7 @@ def _arguments() -> argparse.Namespace:
         "--isolation", type=Isolation, choices=list(Isolation), default=Isolation.FRESH_PROCESS
     )
     profile = commands.add_parser("profile", help="time requests and the plug-in (Linux)")
-    profile.add_argument("--repeats", type=int, default=15, help="samples for each timing")
+    profile.add_argument("--repeats", type=int, default=12, help="samples for each timing")
     return parser.parse_args()
 
 
