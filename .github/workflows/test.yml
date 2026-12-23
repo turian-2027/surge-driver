@@ -1,0 +1,59 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      SURGE_URL: https://github.com/surge-synthesizer/surge/releases/download/v1.4.0/surge-xt-linux-x64-1.4.0.deb
+      SURGE_SHA256: f3496b6f1eb2714abd3784d60fb3139a6988db0fdc1638a9495d57f2d77bf40b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0, 2026-11-20
+        with:
+          version: "0.13.13" # 2026-12-04
+      - name: Install Surge XT
+        run: |
+          curl -sSfL "$SURGE_URL" -o "$RUNNER_TEMP/surge.deb"
+          echo "$SURGE_SHA256  $RUNNER_TEMP/surge.deb" | sha256sum --check
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends "$RUNNER_TEMP/surge.deb" xvfb
+      - name: Find out whether the plug-in needs a display
+        run: |
+          if timeout 120 uv run --locked surge-driver probe --effect EQ; then
+            echo "Loads without a display: yes" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "DISPLAY_WRAPPER=" >> "$GITHUB_ENV"
+          else
+            echo "Loads without a display: no, using xvfb" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "DISPLAY_WRAPPER=xvfb-run -a" >> "$GITHUB_ENV"
+          fi
+      - run: $DISPLAY_WRAPPER make test
+      - name: Profile
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p results
+          $DISPLAY_WRAPPER uv run --locked surge-driver profile | tee results/profile.md
+      - name: Show the results
+        if: ${{ !cancelled() }}
+        run: |
+          shopt -s nullglob
+          for file in results/*.md; do cat "$file"; done | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: make lint
+        if: ${{ !cancelled() }}

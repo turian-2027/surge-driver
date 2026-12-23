@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: Apache-2.0. This one file is licensed under the Apache License 2.0 so that any caller may copy it. The rest of surge-driver is GPL-3.0.",
+  "title": "surge-driver wire format: one JSON request per line, one JSON reply per line",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_path", "output_path", "effect", "settings"],
+      "properties": {
+        "input_path": {"type": "string", "minLength": 1, "description": "Mono or stereo WAV file to read."},
+        "output_path": {"type": "string", "minLength": 1, "description": "Stereo float32 WAV file to write. An existing file is replaced."},
+        "effect": {"type": "string", "minLength": 1, "description": "An effect name exactly as `probe` lists it."},
+        "settings": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/setting"},
+          "description": "Settings to change. Each index may appear once. The rest keep the effect's defaults."
+        },
+        "tail_seconds": {"type": "number", "minimum": 0, "maximum": 600, "default": 0, "description": "Silence added after the input, so an echo or reverb can ring out."}
+      }
+    },
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "raw"],
+      "properties": {
+        "index": {"type": "integer", "minimum": 0, "maximum": 59, "description": "Parameter index as `probe` lists it. Multiples of 5 are knobs. The four after each knob are its on/off switches."},
+        "raw": {"type": "number", "minimum": 0, "maximum": 1, "description": "Raw plug-in value. A switch takes 0 or 1."}
+      },
+      "if": {"properties": {"index": {"multipleOf": 5}}},
+      "else": {"properties": {"raw": {"enum": [0, 1]}}}
+    },
+    "effective_setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "name", "raw", "text"],
+      "properties": {
+        "index": {"type": "integer", "minimum": 0, "maximum": 59},
+        "name": {"type": "string"},
+        "raw": {"type": "number", "minimum": 0, "maximum": 1, "description": "Value the plug-in reports back. It stores float32, and rounds a setting that has steps."},
+        "text": {"type": "string", "description": "Value as the plug-in displays it."}
+      }
+    },
+    "rendered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "output_path", "output_sha256", "sample_rate_hz", "frames", "effect", "settings"],
+      "properties": {
+        "ok": {"const": true},
+        "output_path": {"type": "string"},
+        "output_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "sample_rate_hz": {"type": "integer", "minimum": 1},
+        "frames": {"type": "integer", "minimum": 1, "description": "Input frames plus the tail."},
+        "effect": {"type": "string"},
+        "settings": {"type": "array", "items": {"$ref": "#/$defs/effective_setting"}, "description": "Every setting the effect uses, as rendered."}
+      }
+    },
+    "failed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "error"],
+      "properties": {"ok": {"const": false}, "error": {"type": "string"}}
+    },
+    "reply": {"oneOf": [{"$ref": "#/$defs/rendered"}, {"$ref": "#/$defs/failed"}]}
+  }
+}
