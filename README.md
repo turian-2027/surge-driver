@@ -49,15 +49,6 @@ Surge XT Effects 1.4.0 has a race while it loads: now and then its message threa
 - With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
 - `render`, `probe` and `profile` also exit with code 75.
 
-## Which renders repeat
-
-`make test` renders every effect at its defaults, and again with every knob at 0.7, and compares the bytes. [repeatable_effects.json](tests/repeatable_effects.json) lists the effects that must not change; any other difference is only reported.
-
-- Flanger, Combulator, Tape and Spring Reverb give a different file each time at 0.7, even in fresh processes. They repeat at their defaults.
-- Vocoder and Audio Input read a second input that this driver cannot supply. Surge never clears that memory, so now and then they play whatever was in it. Without it, Vocoder at its defaults is silent.
-- With `reset-instance`, more effects vary, because a reset does not clear everything the previous render left behind.
-- Airwindows is a collection, and only two of its effects are tested.
-
 ## Profile
 
 `profile` times loading, resetting and rendering, and measures memory growth.
@@ -73,12 +64,17 @@ Surge XT Effects 1.4.0 has a race while it loads: now and then its message threa
 - **Padding:** Surge works in blocks of 32 samples, so the driver pads the input to a multiple of 32 and trims the output.
 - **Clipping:** the plug-in clips its output at ±2.0.
 - **Start of the file:** some effects glide to their settings over the first moments. Delay's mix, for example, takes about 0.04 s to settle from its default. If that matters, put 0.1 s of silence at the start of the input.
-- **Side chain:** the plug-in's side-chain input is not connected. The Vocoder and the Ring Modulator can use it.
+- **Side chain:** the plug-in's side-chain input is not connected. Vocoder, Ring Modulator and Audio Input can use it.
 - **File:** the output has a fixed 58-byte header and no metadata, so equal audio gives equal files.
 
 ## Repeatability
 
-Some effects draw random numbers, which Surge seeds from the clock, so two renders can differ. The tests render every effect several times, at its defaults and with its knobs moved, and report which ones give the same bytes. Airwindows holds many effects, and the tests try only two of them.
+The tests render every effect several times, at its defaults and with every knob at 0.7, and compare the bytes. [repeatable_effects.json](tests/repeatable_effects.json) lists the effects that must not change for each `--isolation`. Any other difference is only reported.
+
+- **Random effects:** Flanger, Combulator, Tape and Spring Reverb repeat at their defaults but not at 0.7, even in fresh processes. Surge seeds its random numbers from the clock.
+- **Missing side chain:** Vocoder and Audio Input read a second input, which this driver cannot supply. Surge never clears that memory, so now and then they play whatever was in it. Otherwise Vocoder is silent at its defaults.
+- **`reset-instance`:** more effects vary, because something from the previous render stays behind.
+- **Airwindows:** it holds many effects, and the tests try only two of them.
 
 ## Licence
 
