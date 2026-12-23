@@ -84,16 +84,17 @@ def answer_in_new_process(line: str, plugin_path: Path) -> Reply:
     """
     try:
         request = to_line(parse_request(line))
-        for attempt in range(1, _LOAD_ATTEMPTS + 1):
+        attempts = 1
+        done = _run_render(request, plugin_path)
+        while done.returncode == STUCK_EXIT_CODE and attempts < _LOAD_ATTEMPTS:
+            attempts += 1
             done = _run_render(request, plugin_path)
-            if done.returncode != STUCK_EXIT_CODE:
-                break
         reply = parse_reply(done.stdout) if done.stdout else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return Failed(f"{type(error).__name__}: {error}")
     if reply is None or (reply.ok and done.returncode != 0):
         return Failed(f"the render process exited with code {done.returncode}")
-    return replace(reply, load_attempts=attempt) if reply.ok else reply
+    return replace(reply, load_attempts=attempts) if reply.ok else reply
 
 
 def _run_render(request: str, plugin_path: Path) -> subprocess.CompletedProcess[str]:

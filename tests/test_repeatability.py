@@ -26,7 +26,7 @@ from conftest import (
 
 from surge_driver.audio import Audio
 from surge_driver.engine import AIRWINDOWS, BLOCK_FRAMES
-from surge_driver.wire import Rendered
+from surge_driver.wire import Rendered, Reply
 
 LISTED: dict[str, list[str]] = json.loads(
     Path(__file__).with_name("repeatable_effects.json").read_text(encoding="utf-8")
@@ -73,12 +73,17 @@ def _problem(run: Run) -> str | None:
     return f"fails: {errors[0]}" if errors else None
 
 
-def _compare(path: Path, reference: Path) -> str:
-    """Return "identical", or how loud the difference is."""
-    if path.read_bytes() == reference.read_bytes():
+def _compare(reply: Reply, reference: Reply) -> str:
+    """Return "identical", or how loud the difference is next to the louder of the two."""
+    assert isinstance(reply, Rendered) and isinstance(reference, Rendered)
+    if reply.settings != reference.settings:
+        return "used other settings"
+    paths = Path(reply.output_path), Path(reference.output_path)
+    if paths[0].read_bytes() == paths[1].read_bytes():
         return IDENTICAL
-    expected = read_output(reference)
-    return f"{level_db(read_output(path) - expected, expected):.1f} dB"
+    sound, expected = (read_output(path) for path in paths)
+    louder = max(sound, expected, key=lambda audio: level_db(audio, expected))
+    return f"{level_db(sound - expected, louder):.1f} dB"
 
 
 def _knobs(run: Run) -> list[int]:
@@ -180,18 +185,21 @@ def _conclude(mode: str, results: dict[Case, list[str]], summary: Summary) -> No
 
 def test_fresh_processes(setup: Setup, summary: Summary) -> None:
     """The same request in two new processes should give the same file."""
+    sound = synthetic_sound()
     results = {}
     rows = []
     for case in setup.settings:
         runs = (setup.first[case], setup.second[case])
         problems = [problem for run in runs if (problem := _problem(run))]
-        result = problems[0] if problems else _compare(
-            setup.output(case, "2"), setup.output(case, "1")
+        result = problems[0] if problems else _compare(runs[1].replies[0], runs[0].replies[0])
+        level = "" if problems else (
+            f"{level_db(read_output(setup.output(case, '1')), sound):.1f}"
         )
         results[case] = [result]
         stuck = sum(r.load_attempts - 1 for run in runs for r in run.replies
                     if isinstance(r, Rendered))
         rows.append({"Effect": case.effect, "Settings": case.variant, "Second render": result,
+                     "Level next to the input (dB)": level,
                      "Stuck loads": stuck})
     report("fresh-process", "Two renders in fresh processes", rows)
     _conclude("fresh-process", results, summary)
@@ -219,9 +227,11 @@ def test_renders_that_share_a_process(setup: Setup, summary: Summary, mode: str)
     rows = []
     for case, run in runs.items():
         problem = _problem(run)
-        reference = setup.output(case, "1")
-        cells = [problem or _compare(setup.output(case, f"{mode}-{step}"), reference)
-                 for step in STEPS]
+        reference = setup.first[case].replies[0]
+        # The sequence also holds the echo and the odd length, which are not compared.
+        cells = [problem] * len(STEPS) if problem else [
+            _compare(run.replies[i], reference) for i in (0, 1, 3, 5)
+        ]
         results[case] = cells
         rows.append({"Effect": case.effect, "Settings": case.variant,
                      **dict(zip(STEPS, cells, strict=True)), "Stuck loads": run.stuck_loads})
