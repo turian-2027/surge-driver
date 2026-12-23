@@ -1,56 +1,45 @@
-"""Time the plug-in's main steps and measure memory growth. Linux only."""
+"""Time whole requests, batches and every effect, and measure memory growth. Linux only."""
 
 import json
+import os
 import platform
-import statistics
-import subprocess
-import sys
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from surge_driver.loading import STUCK_EXIT_CODE
 from surge_driver.renderer import InProcessRenderer
+from surge_driver.requests_profile import (
+    BATCH_SECONDS,
+    RATE_HZ,
+    Row,
+    ffmpeg_version,
+    milliseconds,
+    profile_batches,
+    profile_requests,
+    profile_stages,
+)
+from surge_driver.wire import Setting
 
-_REPEATS = 20
-_MEMORY_RENDERS = 200
-_RATE_HZ = 48_000
+if TYPE_CHECKING:
+    from surge_driver.engine import SurgeEffects
+
+_MEMORY_RENDERS = 50
+_EFFECT_REPEATS = 5
 _EFFECT = "Reverb 2"
+_AUDIBLE = 0.001
 
 
-@dataclass(frozen=True, slots=True)
-class Timing:
-    """Milliseconds for one step."""
-
-    step: str
-    median_ms: float
-    min_ms: float
-    max_ms: float
-    count: int
-
-
-def _time(step: str, action: Callable[[], object]) -> Timing:
+def _samples(action: Callable[[], object], repeats: int) -> list[float]:
     samples = []
-    for _ in range(_REPEATS):
+    for _ in range(repeats):
         start = time.perf_counter()
         action()
-        samples.append(1000 * (time.perf_counter() - start))
-    return Timing(step, statistics.median(samples), min(samples), max(samples), len(samples))
-
-
-def _start_process(plugin_path: Path) -> None:
-    """Return at the first byte of output, which comes once the plug-in is loaded."""
-    command = [sys.executable, "-m", "surge_driver", "--plugin", str(plugin_path), "probe"]
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
-        if process.stdout is None or not process.stdout.read(1):
-            if process.wait() == STUCK_EXIT_CODE:
-                raise SystemExit(STUCK_EXIT_CODE)
-            raise RuntimeError("the probe process printed nothing")
-        process.kill()
+        samples.append(time.perf_counter() - start)
+    return samples
 
 
 def _proc_value(path: str, key: str) -> str:
@@ -62,50 +51,106 @@ def _resident_mb() -> float:
     return int(_proc_value("/proc/self/status", "VmRSS").split()[0]) / 1024
 
 
-def run_profile(plugin_path: Path) -> str:
-    """Run every measurement and return a Markdown table followed by JSON."""
+def _profile_memory(plugin_path: Path) -> Row:
     fresh = InProcessRenderer(plugin_path, reuse_instance=False)
-    second = np.random.default_rng(0).uniform(-0.25, 0.25, (2, _RATE_HZ)).astype(np.float32)
-    timings = [
-        _time("process start to plug-in loaded", lambda: _start_process(plugin_path)),
-        _time("new instance, old one freed", fresh.engine),
-    ]
-    engine = InProcessRenderer(plugin_path, reuse_instance=True).engine()
+    second = np.random.default_rng(0).uniform(-0.25, 0.25, (2, RATE_HZ)).astype(np.float32)
 
-    def load() -> None:
-        engine.load(_EFFECT, (), _RATE_HZ)
+    def render_once() -> None:
+        instance = fresh.engine()
+        instance.load(_EFFECT, (), RATE_HZ)
+        instance.render(second, RATE_HZ)
 
-    load()
-    timings += [
-        _time("reset alone", engine.reset),
-        _time("load the effect again with its settings", load),
-        _time("render 1 s of stereo at 48 kHz", lambda: engine.render(second, _RATE_HZ)),
-    ]
+    render_once()  # the first one also loads the libraries, which is not growth
     before = _resident_mb()
     for _ in range(_MEMORY_RENDERS):
-        instance = fresh.engine()
-        instance.load(_EFFECT, (), _RATE_HZ)
-        instance.render(second, _RATE_HZ)
-        del instance  # so that the next call can free it
+        render_once()
     after = _resident_mb()
-    result = {
-        "effect": _EFFECT,
+    return {"Renders": _MEMORY_RENDERS, "Before (MB)": round(before), "After (MB)": round(after)}
+
+
+def _profile_effects(plugin_path: Path) -> tuple[list[Row], str]:
+    """Time the rendering alone for every effect that makes a sound, slowest first."""
+    engine = InProcessRenderer(plugin_path, reuse_instance=True).engine()
+    frames = round(BATCH_SECONDS * RATE_HZ)
+    sound = np.random.default_rng(0).uniform(-0.25, 0.25, (2, frames)).astype(np.float32)
+    rows: list[Row] = []
+    for effect in engine.effect_names:
+        if effect == "Vocoder":  # silent without the side chain
+            continue
+        engine.load(effect, (), RATE_HZ)
+        label = effect
+        if effect == "Nimbus":  # at its defaults it makes no grains
+            label = "Nimbus, Size and Density at 0.7, Mix at 100%"
+            raw = {"Size": 0.7, "Density": 0.7, "Mix": 1.0}
+            engine.load(effect, _settings_by_name(engine, raw), RATE_HZ)
+        if np.abs(engine.render(sound, RATE_HZ)[:, frames // 2 :]).max() < _AUDIBLE:
+            raise RuntimeError(f"{label} is silent, so its time means little")
+        samples = _samples(lambda: engine.render(sound, RATE_HZ), _EFFECT_REPEATS)
+        rows.append({"Effect": label, **milliseconds(samples)})
+    rows.sort(key=lambda row: float(row["Median (ms)"]), reverse=True)
+    return rows, engine.plugin_version
+
+
+def _settings_by_name(engine: "SurgeEffects", raw: dict[str, float]) -> tuple[Setting, ...]:
+    knobs = [setting for setting in engine.settings() if setting.index % 5 == 0]
+    return tuple(
+        Setting(knob.index, value)
+        for knob in knobs
+        for ending, value in raw.items()
+        if knob.name.endswith(ending)
+    )
+
+
+def _table(title: str, note: str, rows: list[Row]) -> str:
+    lines = [f"### {title}", "", note, "", f"| {' | '.join(rows[0])} |"]
+    lines += ["| --- " * len(rows[0]) + "|"]
+    lines += [f"| {' | '.join(str(value) for value in row.values())} |" for row in rows]
+    return "\n".join(lines) + "\n"
+
+
+def run_profile(plugin_path: Path, repeats: int) -> str:
+    """Run every measurement and return Markdown tables followed by JSON."""
+    started = time.perf_counter()
+    # A stuck load in this process ends the whole profile, so these short parts come first.
+    memory = _profile_memory(plugin_path)
+    effects, plugin_version = _profile_effects(plugin_path)
+    stages, stuck = profile_stages(plugin_path, repeats)
+    requests = profile_requests(plugin_path, repeats)
+    batches = profile_batches(plugin_path)
+    machine: Row = {
         "cpu": _proc_value("/proc/cpuinfo", "model name"),
+        "cores": os.process_cpu_count() or 1,
         "os": platform.freedesktop_os_release()["PRETTY_NAME"],
         "kernel": platform.release(),
         "python": platform.python_version(),
         "pedalboard": version("pedalboard"),
-        "plugin": engine.plugin_version,
-        "timings": [asdict(timing) for timing in timings],
-        "memory_mb": {"renders": _MEMORY_RENDERS, "before": before, "after": after},
+        "plugin": plugin_version,
+        "ffmpeg": ffmpeg_version() or "not installed",
+        "profile_seconds": round(time.perf_counter() - started, 1),
     }
-    rows = [
-        f"| {t.step} | {t.median_ms:.1f} | {t.min_ms:.1f} to {t.max_ms:.1f} | {t.count} |"
-        for t in timings
-    ]
-    table = ["| Step | Median (ms) | Range (ms) | Count |", "| --- | --- | --- | --- |", *rows]
-    memory = (
-        f"Memory in use: {before:.0f} MB before and {after:.0f} MB after "
-        f"{_MEMORY_RENDERS} renders with fresh instances."
+    waited = "Stuck loads are counted in the last column, and their wait of about 5 s is included."
+    none = "Stuck loads: 0. One here would have ended the profile with exit code 75."
+    ffmpeg = (
+        "ffmpeg runs one thread per worker. Its chorus has one voice and Surge's has four, "
+        "so ffmpeg shows a cost for scale, not equal work."
     )
-    return "\n".join([*table, "", memory, "", "```json", json.dumps(result, indent=2), "```"])
+    length = f"{BATCH_SECONDS:g} s"
+    tables = [
+        (
+            "Whole requests, from sending the line to the reply with the file written",
+            f"{waited} {ffmpeg}",
+            requests,
+        ),
+        (f"Batches of {length} requests", f"{waited} {ffmpeg}", batches),
+        (f"Rendering alone, {length} of audio, effects at their defaults", none, effects),
+        (
+            f"Where a fresh process spends its time, {length} through Chorus",
+            f"Stuck loads: {stuck}. They were started again, and are not in these times.",
+            stages,
+        ),
+        (f"Memory, one new instance per render, using {_EFFECT}", none, [memory]),
+        ("Machine", "", [{"What": what, "Value": value} for what, value in machine.items()]),
+    ]
+    text = "\n".join(_table(*table) for table in tables)
+    results = [{"title": title, "note": note, "rows": rows} for title, note, rows in tables]
+    return f"{text}\n```json\n{json.dumps(results, indent=2)}\n```"

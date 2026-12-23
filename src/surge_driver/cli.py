@@ -35,7 +35,8 @@ def _arguments() -> argparse.Namespace:
     serve.add_argument(
         "--isolation", type=Isolation, choices=list(Isolation), default=Isolation.FRESH_PROCESS
     )
-    commands.add_parser("profile", help="time the plug-in and measure its memory (Linux)")
+    profile = commands.add_parser("profile", help="time requests and the plug-in (Linux)")
+    profile.add_argument("--repeats", type=int, default=12, help="samples for each timing")
     return parser.parse_args()
 
 
@@ -76,7 +77,7 @@ def _serve(arguments: argparse.Namespace, out: TextIO) -> int:
 def _profile(arguments: argparse.Namespace, out: TextIO) -> int:
     from surge_driver.profile import run_profile
 
-    print(run_profile(arguments.plugin), file=out)
+    print(run_profile(arguments.plugin, arguments.repeats), file=out)
     return 0
 
 

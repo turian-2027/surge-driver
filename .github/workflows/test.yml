@@ -34,7 +34,7 @@ jobs:
           curl -sSfL "$SURGE_URL" -o "$RUNNER_TEMP/surge.deb"
           echo "$SURGE_SHA256  $RUNNER_TEMP/surge.deb" | sha256sum --check
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends "$RUNNER_TEMP/surge.deb" xvfb
+          sudo apt-get install -qy --no-install-recommends "$RUNNER_TEMP/surge.deb" xvfb ffmpeg
       - name: Find out whether the plug-in needs a display
         run: |
           for attempt in 1 2 3 4 5; do
