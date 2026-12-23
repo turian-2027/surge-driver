@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -18,6 +19,11 @@ from surge_driver.wire import Rendered, Reply, parse_reply
 
 RATE_HZ = 48_000
 SERVE_SECONDS = 20
+# Clearly compressing: a low threshold and a high ratio. Logical also raises quiet sound here.
+COMPRESSORS = {
+    "Logical": {"Threshold": 0.0, "Ratio": 1.0, "Attack": 0.2, "Makeup Gain": 0.5, "Mix": 1.0},
+    "Pressure": {"Amount": 0.8, "Reaction Speed": 0.5, "Mewiness": 1.0, "Output": 0.25},
+}
 RESULTS = Path(__file__).parent.parent / "results"
 
 
@@ -71,6 +77,30 @@ def try_serve(lines: list[str], isolation: str) -> Run:
     return Run(status, replies, stuck_loads)
 
 
+def probe(*arguments: str) -> dict[str, Any]:
+    """Run `probe`, and start again if the plug-in gets stuck while loading."""
+    command = [sys.executable, "-m", "surge_driver", "probe", *arguments]
+    for _ in range(4):
+        done = subprocess.run(command, stdout=subprocess.PIPE, timeout=20, check=False)
+        if done.returncode != STUCK_EXIT_CODE:
+            break
+    result: dict[str, Any] = json.loads(done.stdout)
+    return result
+
+
+def airwindows_settings(inner_effect: str, knobs: dict[str, float]) -> dict[int, float]:
+    """Look up an Airwindows inner effect and its knobs by name, the way a caller would."""
+    choice = probe("--effect", "Airwindows")["inner_effects"][inner_effect]
+    shown = probe("--effect", "Airwindows", "--set", f"0={choice}")["settings"]
+    assert shown[0]["text"] == inner_effect
+    settings = {0: choice}
+    for name, raw in knobs.items():
+        (index,) = [s["index"] for s in shown if s["index"] % 5 == 0 and s["name"].endswith(name)]
+        settings[index] = raw
+    assert len(settings) == sum(s["index"] % 5 == 0 for s in shown), "every knob must be set"
+    return settings
+
+
 def serve(lines: list[str], isolation: str = "fresh-process") -> list[Reply]:
     """Send request lines to one `serve` process that must end well, and return its replies."""
     run = try_serve(lines, isolation)
@@ -83,6 +113,12 @@ def render(line: str) -> Rendered:
     (reply,) = serve([line])
     assert isinstance(reply, Rendered), reply
     return reply
+
+
+def render_all(lines: list[str]) -> list[Rendered]:
+    """Render every request in its own fresh process."""
+    with ThreadPoolExecutor(4) as pool:
+        return list(pool.map(render, lines))
 
 
 def read_output(path: Path) -> Audio:

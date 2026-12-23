@@ -41,7 +41,7 @@ def _arguments() -> argparse.Namespace:
 
 
 def _probe(arguments: argparse.Namespace, out: TextIO) -> int:
-    from surge_driver.engine import SurgeEffects
+    from surge_driver.engine import AIRWINDOWS, SurgeEffects
 
     engine = SurgeEffects(arguments.plugin)
     if arguments.effect is None:
@@ -50,6 +50,8 @@ def _probe(arguments: argparse.Namespace, out: TextIO) -> int:
         engine.load(arguments.effect, tuple(arguments.settings), _PROBE_SAMPLE_RATE_HZ)
         settings = [asdict(setting) for setting in engine.settings()]
         result = {"effect": arguments.effect, "settings": settings}
+        if arguments.effect == AIRWINDOWS:
+            result["inner_effects"] = engine.airwindows_choices()
     print(json.dumps(result, indent=2, allow_nan=False), file=out)
     return 0
 

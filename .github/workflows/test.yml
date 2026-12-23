@@ -58,7 +58,7 @@ jobs:
           # Exit code 75 means the plug-in got stuck while loading; see src/surge_driver/loading.py.
           for attempt in 1 2 3 4 5; do
             code=0
-            $DISPLAY_WRAPPER uv run --locked surge-driver profile > results/profile.md || code=$?
+            $DISPLAY_WRAPPER uv run --locked surge-driver profile --repeats 8 > results/profile.md || code=$?
             echo "attempt $attempt: exit code $code"
             [ "$code" -eq 75 ] || exit "$code"
           done

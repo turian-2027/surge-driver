@@ -1,5 +1,6 @@
 {
   "fresh-process": {
+    "Airwindows": ["Logical, compressing", "Pressure, compressing"],
     "Delay": ["defaults, Mix at 100%", "knobs at 0.7"],
     "Reverb 1": ["defaults, Mix at 100%", "knobs at 0.7"],
     "Phaser": ["defaults, Mix at 100%", "Waveform: Sine", "Waveform: Triangle", "Waveform: Ramp", "Waveform: Saw", "Waveform: Square"],
@@ -29,6 +30,7 @@
     "Floaty Delay": ["defaults, Mix at 100%"]
   },
   "fresh-instance": {
+    "Airwindows": ["Logical, compressing", "Pressure, compressing"],
     "Delay": ["defaults, Mix at 100%", "knobs at 0.7"],
     "Reverb 1": ["defaults, Mix at 100%", "knobs at 0.7"],
     "Phaser": ["defaults, Mix at 100%", "Waveform: Sine", "Waveform: Triangle", "Waveform: Ramp", "Waveform: Saw", "Waveform: Square"],
@@ -58,6 +60,7 @@
     "Floaty Delay": ["defaults, Mix at 100%"]
   },
   "reset-instance": {
+    "Airwindows": ["Logical, compressing", "Pressure, compressing"],
     "Reverb 1": ["defaults, Mix at 100%", "knobs at 0.7"],
     "Phaser": ["defaults, Mix at 100%", "Waveform: Sine", "Waveform: Triangle", "Waveform: Ramp", "Waveform: Saw", "Waveform: Square"],
     "EQ": ["knobs at 0.7"],
