@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from surge_driver.loading import STUCK_EXIT_CODE
 from surge_driver.renderer import InProcessRenderer
 
 _REPEATS = 20
@@ -46,6 +47,8 @@ def _start_process(plugin_path: Path) -> None:
     command = [sys.executable, "-m", "surge_driver", "--plugin", str(plugin_path), "probe"]
     with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
         if process.stdout is None or not process.stdout.read(1):
+            if process.wait() == STUCK_EXIT_CODE:
+                raise SystemExit(STUCK_EXIT_CODE)
             raise RuntimeError("the probe process printed nothing")
         process.kill()
 

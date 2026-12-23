@@ -1,19 +1,23 @@
 """Shared helpers: synthetic sounds, driver calls and result files."""
 
 import json
+import os
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pytest
 
 from surge_driver.audio import Audio, write_stereo
+from surge_driver.loading import STUCK_EXIT_CODE
 from surge_driver.wire import Rendered, Reply, parse_reply
 
 RATE_HZ = 48_000
+SERVE_SECONDS = 20
 RESULTS = Path(__file__).parent.parent / "results"
 
 
@@ -33,14 +37,45 @@ def request_line(source: Path, output: Path, effect: str, **more: Any) -> str:  
     return json.dumps({**paths, "effect": effect, "settings": settings, **more})
 
 
-def serve(lines: list[str], isolation: str = "fresh-process") -> list[Reply]:
-    """Send request lines to one `serve` process and return its replies."""
+class Run(NamedTuple):
+    """How one `serve` process ended, and what it replied."""
+
+    status: str
+    replies: list[Reply]
+    stuck_loads: int
+
+
+def try_serve(lines: list[str], isolation: str) -> Run:
+    """Send request lines to one `serve` process, and stop it if it takes too long.
+
+    If the plug-in gets stuck while loading, start again and count it.
+    """
     command = [sys.executable, "-m", "surge_driver", "serve", "--isolation", isolation]
-    done = subprocess.run(
-        command, input="\n".join(lines) + "\n", stdout=subprocess.PIPE, text=True, timeout=600
-    )
-    assert done.returncode == 0, f"serve exited with {done.returncode}"
-    return [parse_reply(line) for line in done.stdout.splitlines()]
+    for stuck_loads in range(4):
+        with subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process:
+            try:
+                output, _ = process.communicate("\n".join(lines) + "\n", SERVE_SECONDS)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                return Run("hangs", [], stuck_loads)
+        if process.returncode != STUCK_EXIT_CODE:
+            break
+    replies = [parse_reply(line) for line in output.splitlines()]
+    status = "ok" if process.returncode == 0 else f"exits with {process.returncode}"
+    return Run(status, replies, stuck_loads)
+
+
+def serve(lines: list[str], isolation: str = "fresh-process") -> list[Reply]:
+    """Send request lines to one `serve` process that must end well, and return its replies."""
+    run = try_serve(lines, isolation)
+    assert run.status == "ok", run
+    return run.replies
 
 
 def render(line: str) -> Rendered:
@@ -55,10 +90,12 @@ def read_output(path: Path) -> Audio:
     return np.frombuffer(path.read_bytes()[58:], "<f4").reshape(-1, 2).T
 
 
-def level_db(signal: Audio, reference: Audio) -> float:
+def level_db(sound: Audio, reference: Audio) -> float:
     """RMS level of one signal relative to another. Silence reads as about -280 dB."""
-    power = np.mean(np.square(signal, dtype=np.float64)) + 1e-30
-    return float(10 * np.log10(power / np.mean(np.square(reference, dtype=np.float64))))
+    power, reference_power = (
+        np.mean(np.square(audio, dtype=np.float64)) + 1e-30 for audio in (sound, reference)
+    )
+    return float(10 * np.log10(power / reference_power))
 
 
 def report(name: str, title: str, rows: list[dict[str, Any]]) -> None:

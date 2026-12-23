@@ -41,6 +41,20 @@ echo '{"input_path": "in.wav", "output_path": "out.wav", "effect": "EQ", "settin
 | `fresh-instance` | a new plug-in instance in the same process |
 | `reset-instance` | the same instance, with a new effect object, then a reset |
 
+## When the plug-in gets stuck
+
+Surge XT Effects 1.4.0 has a race while it loads: now and then its message thread dies and loading never finishes. [loading.py](src/surge_driver/loading.py) explains it. The driver gives loading 5 seconds, then prints a message to stderr and ends that process with exit code 75.
+
+- With `fresh-process`, `serve` then starts another process, up to three in all. `load_attempts` in the reply says how many it took.
+- With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
+- `render`, `probe` and `profile` also exit with code 75.
+
+A `fresh-process` render is stopped after 600 seconds. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` render, that render carries on and may leave a file ending in `.unfinished`.
+
+Each render first deletes any older file at its output path, and the new file gets that name only when the render has succeeded. So a failed render leaves no file there. A line that is not a valid request is refused and deletes nothing. The output path must not be the input file.
+
+## Profile
+
 `profile` times loading, resetting and rendering, and measures memory growth.
 
 ## Wire format
@@ -53,13 +67,32 @@ echo '{"input_path": "in.wav", "output_path": "out.wav", "effect": "EQ", "settin
 - **Length:** the output is as long as the input. An echo or reverb that rings on is cut there, unless the request adds silence with `tail_seconds`.
 - **Padding:** Surge works in blocks of 32 samples, so the driver pads the input to a multiple of 32 and trims the output.
 - **Clipping:** the plug-in clips its output at ±2.0.
-- **Start of the file:** some effects glide to their settings over the first moments. If that matters, put silence at the start of the input.
-- **Side chain:** the plug-in's side-chain input is not connected. The Vocoder and the Ring Modulator can use it.
+- **Start of the file:** some effects glide to their settings over the first moments. Delay's mix, for example, takes about 0.04 s to settle from its default. If that matters, put 0.1 s of silence at the start of the input.
+- **Side chain:** the plug-in's side-chain input is not connected. Vocoder, Ring Modulator and Audio Input can use it.
 - **File:** the output has a fixed 58-byte header and no metadata, so equal audio gives equal files.
 
 ## Repeatability
 
-Some effects draw random numbers, which Surge seeds from the clock, so two renders can differ. The tests render every effect several times, at its defaults and with its knobs moved, and report which ones give the same bytes. Airwindows holds many effects, and the tests try only two of them.
+The tests render every effect several times and compare the bytes: at its defaults, and with its knobs at 0.7. They use every modulation waveform and every Nimbus mode. **Where an effect has a Mix knob, every test sets it to 100%, so "defaults" there means the defaults with Mix at 100%.** [repeatable_effects.json](tests/repeatable_effects.json) lists the effects and settings that must give the same bytes for each `--isolation`. A listed render must also be audible and differ from the input. **The list covers only the settings tested.**
+
+These settings use random numbers, found by reading the Surge 1.4.0 source:
+
+| Effect | Random when |
+| --- | --- |
+| Phaser, Flanger | Waveform is Noise or Sample & Hold |
+| Neuron | Waveform is Square. Surge's menu is out of step with its generator, so Square plays noise and Noise does not. |
+| Floaty Delay | Pitch Depth or Filter Depth is above 0 |
+| Combulator | Extra Noise is above 0 |
+| Tape | the Depth or Variance of its Degrade section is above 0 |
+| Spring Reverb | Chaos is above 0, or Knock is on |
+| Nimbus | Granularizer with Density above its centre or any Spread, and parts of Spectral Madness |
+| Airwindows | some of its effects |
+
+- **Seeds:** Tape and Spring Reverb take theirs from the system's random device. Phaser, Flanger, Neuron, Floaty Delay and Combulator take theirs from the clock. All seven differ on every render.
+- **Nimbus:** its generator always starts the same way, but runs on from one render to the next with `reset-instance`.
+- **Airwindows:** it holds many effects, and the two tested ones changed nothing at these settings. It is not on the list.
+- **Vocoder and Audio Input:** they read a second input, which this driver cannot supply. Surge never clears that memory, so now and then they play whatever was in it. They are not on the list. Without that input, Vocoder is silent when fully wet.
+- **`reset-instance`:** more effects vary, because something from the previous render stays behind.
 
 ## Licence
 

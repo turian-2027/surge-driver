@@ -9,6 +9,7 @@ from pedalboard import VST3Plugin
 from pedalboard_native import ExternalPluginReloadType
 
 from surge_driver.audio import Audio
+from surge_driver.loading import load_deadline
 from surge_driver.state import read_state, with_settings, write_state
 from surge_driver.wire import EffectiveSetting, RequestError, Setting
 
@@ -34,7 +35,8 @@ class SurgeEffects:
     """
 
     def __init__(self, plugin_path: Path) -> None:
-        self._plugin = VST3Plugin(str(plugin_path))
+        with load_deadline():
+            self._plugin = VST3Plugin(str(plugin_path))
         # pedalboard guesses this from random noise, so fix it to keep every run the same.
         self._assign("_reload_type", ExternalPluginReloadType.ClearsAudioOnReset)
         effect_type = self._plugin._parameters[_TYPE_INDEX]

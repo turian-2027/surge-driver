@@ -52,6 +52,7 @@ class Rendered:
     frames: int
     effect: str
     settings: tuple[EffectiveSetting, ...]
+    load_attempts: int = 1
     ok: Literal[True] = True
 
 
