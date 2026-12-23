@@ -19,7 +19,7 @@ from surge_driver.wire import Rendered, Reply, parse_reply
 
 RATE_HZ = 48_000
 SERVE_SECONDS = 20
-# Clearly compressing: a low threshold and a high ratio, with no gain added to quiet sound.
+# Clearly compressing: a low threshold and a high ratio. Logical also raises quiet sound here.
 COMPRESSORS = {
     "Logical": {"Threshold": 0.0, "Ratio": 1.0, "Attack": 0.2, "Makeup Gain": 0.5, "Mix": 1.0},
     "Pressure": {"Amount": 0.8, "Reaction Speed": 0.5, "Mewiness": 1.0, "Output": 0.25},

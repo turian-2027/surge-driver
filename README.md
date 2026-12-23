@@ -85,19 +85,19 @@ If `ffmpeg` is installed, its `equalizer` and `chorus` filters run on the same f
 
 - **Mix at 0:** Chorus, Phaser, Reverb 1, Reverb 2 and Delay return the input, with no delay and no change of level or balance. Phaser, Reverb 1 and Delay start wetter and glide to 0 over the first moments, so put 0.1 s of silence first.
 - **Flanger is different.** Its Mix runs from -100% to 100%, so 0 is a raw value of 0.5. Even there it lowers the level by 4 dB, narrows the stereo image by 9.5 dB and bends loud peaks slightly. Compare a weak Flanger with its own output at a mix of 0, not with the input.
-- **Going weaker:** in all six, 5 dB less Mix takes 5 dB off the effect, down to -40 dB. Only Flanger's first two steps are a little smaller. Mix is a float, so its smallest step is far finer than any audible change.
+- **Going weaker:** in all six, 5 dB less Mix takes 5 dB off the effect, down to -40 dB. Flanger's steps are a little smaller at first, and grow from 4.2 to 5.0 dB. Mix is a float, so its smallest step is far finer than any audible change.
 
 ## Where modulation starts
 
 Chorus, Flanger and Phaser start their modulation at the same phase in every fresh process or instance. At a slow rate, a short sound hears only the first part of the cycle.
 
 - **No knob sets the starting phase.** Silence before the sound does it: at 1 Hz, 0.25 s of silence moves the start on by a quarter of a cycle.
-- **Flanger** spreads four delays evenly over the cycle, so a shift of a quarter or a half sounds the same. Smaller shifts do not.
+- **Flanger** by default (Count 4, Spacing 0) spreads four delays evenly over the cycle, so a shift of a quarter or a half sounds the same. Smaller shifts do not.
 - **Phaser** can also stand still: switch its Rate off (the fourth index after the knob) and the Rate knob becomes the phase. Its Depth is 0 by default, which means no modulation at all.
 
 ## Compressors
 
-Airwindows holds two that turn loud sound down, Logical and Pressure. [test_compressors.py](tests/test_compressors.py) measures them with a tone. Neither has a knee control. Logical has no release control, and Pressure has one Reaction Speed for attack and release together. Logical's Threshold and Ratio are not the usual ones: at 4:1 and -20 dB, a steady tone at -6 dB comes out 55 dB quieter.
+Airwindows holds several compressors. Two are tested here, Logical and Pressure: [test_compressors.py](tests/test_compressors.py) measures them with a tone. Neither has a knee control. Logical has no release control, and Pressure has one Reaction Speed for attack and release together. Logical's Threshold and Ratio are not the usual ones: at 4:1 and -20 dB, a steady tone at -6 dB comes out 55 dB quieter. At 16:1 it also raises quiet sound: a tone at -40 dB comes out 12 dB louder, with Makeup Gain at 0 dB.
 
 ## Repeatability
 
