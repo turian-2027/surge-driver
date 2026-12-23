@@ -149,11 +149,12 @@ def _variants(effect: str, knobs: dict[str, int]) -> dict[str, dict[int, float]]
     wet = {index: 1.0 for name, index in knobs.items() if name.endswith("Mix")}
     special = {_find(knobs, ending): raw for ending, raw in SPECIAL_KNOBS.get(effect, {}).items()}
     moved = dict.fromkeys(knobs.values(), KNOB_RAW) | special | wet
+    defaults = "defaults, Mix at 100%" if wet else "defaults"
     if effect not in CHOICES:
-        return {"defaults": wet, f"knobs at {KNOB_RAW}": moved}
+        return {defaults: wet, f"knobs at {KNOB_RAW}": moved}
     ending, names = CHOICES[effect]
     knob = _find(knobs, ending)
-    return {"defaults": wet} | {
+    return {defaults: wet} | {
         f"{ending}: {name}": moved | {knob: position / (len(names) - 1)}
         for position, name in enumerate(names)
     }

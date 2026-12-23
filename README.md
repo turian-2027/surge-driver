@@ -49,9 +49,9 @@ Surge XT Effects 1.4.0 has a race while it loads: now and then its message threa
 - With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
 - `render`, `probe` and `profile` also exit with code 75.
 
-A `fresh-process` render is stopped after 600 seconds. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` render, that render carries on and may still write its file.
+A `fresh-process` render is stopped after 600 seconds. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` render, that render carries on and may leave a file ending in `.unfinished`.
 
-Each render first deletes any older file at its output path, so a failed one leaves no file there. The output path must not be the input file.
+Each render first deletes any older file at its output path, and the new file gets that name only when the render has succeeded. So a failed render leaves no file there. A line that is not a valid request is refused and deletes nothing. The output path must not be the input file.
 
 ## Profile
 
@@ -73,7 +73,7 @@ Each render first deletes any older file at its output path, so a failed one lea
 
 ## Repeatability
 
-The tests render every effect several times and compare the bytes: at its defaults, and with its knobs at 0.7. They use every modulation waveform and every Nimbus mode, and leave none of the dry input in the mix. [repeatable_effects.json](tests/repeatable_effects.json) lists the settings that must give the same bytes for each `--isolation`. A listed render must also be audible and differ from the input. **The list covers only the settings tested.**
+The tests render every effect several times and compare the bytes: at its defaults, and with its knobs at 0.7. They use every modulation waveform and every Nimbus mode. **Where an effect has a Mix knob, every test sets it to 100%, so "defaults" there means the defaults with Mix at 100%.** [repeatable_effects.json](tests/repeatable_effects.json) lists the effects and settings that must give the same bytes for each `--isolation`. A listed render must also be audible and differ from the input. **The list covers only the settings tested.**
 
 These settings use random numbers, found by reading the Surge 1.4.0 source:
 

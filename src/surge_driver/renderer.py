@@ -80,31 +80,49 @@ class InProcessRenderer:
 
 def _discard_old_output(request: Request) -> None:
     """Remove an older output file, so that a failed render cannot leave one that looks new."""
-    output = Path(request.output_path)
-    if output.exists():
-        if output.samefile(request.input_path):
-            raise ValueError("the output path is the input file")
-        output.unlink()
+    source, output = Path(request.input_path), Path(request.output_path)
+    if source.exists() and output.exists() and output.samefile(source):
+        raise ValueError("the output path is the input file")
+    output.unlink(missing_ok=True)
 
 
 def answer_in_new_process(line: str, plugin_path: Path) -> Reply:
     """Answer one request line in a new process.
 
-    A process that gets stuck while loading has not touched any audio yet, so another is started.
-    Each one says so on stderr, and the reply counts them.
+    The process writes to a temporary name. The file gets its real name only once the process has
+    ended well.
     """
     try:
-        parsed = parse_request(line)
-        _discard_old_output(parsed)
-        request = to_line(parsed)
-        attempts = 1
-        done = _run_render(request, plugin_path)
-        while done.returncode == STUCK_EXIT_CODE and attempts < _LOAD_ATTEMPTS:
-            attempts += 1
-            done = _run_render(request, plugin_path)
-        reply = parse_reply(done.stdout) if done.stdout else None
+        request = parse_request(line)
+        _discard_old_output(request)
+        output = Path(request.output_path)
+        unfinished = output.with_name(output.name + ".unfinished")
+        try:
+            reply = _render_in_new_process(
+                to_line(replace(request, output_path=str(unfinished))), plugin_path
+            )
+            if reply.ok:
+                unfinished.replace(output)
+                return replace(reply, output_path=request.output_path)
+            return reply
+        finally:
+            unfinished.unlink(missing_ok=True)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         return Failed(f"{type(error).__name__}: {error}")
+
+
+def _render_in_new_process(request: str, plugin_path: Path) -> Reply:
+    """Start a process, and another if it gets stuck while loading.
+
+    A stuck process has not touched any audio yet. Each one says so on stderr, and the reply counts
+    them.
+    """
+    attempts = 1
+    done = _run_render(request, plugin_path)
+    while done.returncode == STUCK_EXIT_CODE and attempts < _LOAD_ATTEMPTS:
+        attempts += 1
+        done = _run_render(request, plugin_path)
+    reply = parse_reply(done.stdout) if done.stdout else None
     if reply is None or (reply.ok and done.returncode != 0):
         return Failed(f"the render process exited with code {done.returncode}")
     return replace(reply, load_attempts=attempts) if reply.ok else reply
