@@ -39,6 +39,7 @@ def synthetic_sound(frames: int = RATE_HZ) -> Audio:
 def request_line(source: Path, output: Path, effect: str, **more: Any) -> str:  # noqa: ANN401
     """Build one request line."""
     settings = [{"index": index, "raw": raw} for index, raw in more.pop("settings", {}).items()]
+    settings += [{"index": index, "whole": n} for index, n in more.pop("whole", {}).items()]
     paths = {"input_path": str(source), "output_path": str(output)}
     return json.dumps({**paths, "effect": effect, "settings": settings, **more})
 

@@ -10,8 +10,8 @@ from pedalboard_native import ExternalPluginReloadType
 
 from surge_driver.audio import Audio
 from surge_driver.loading import load_deadline
-from surge_driver.state import read_state, with_settings, write_state
-from surge_driver.wire import EffectiveSetting, RequestError, Setting
+from surge_driver.state import PARAMETERS_PER_KNOB, read_state, with_settings, write_state
+from surge_driver.wire import Change, EffectiveSetting, RequestError, Setting, WholeNumber
 
 BLOCK_FRAMES = 32  # Surge's own block. Any other length adds 32 samples of latency for good.
 _BUFFER_FRAMES = 16 * BLOCK_FRAMES
@@ -23,6 +23,7 @@ AIRWINDOWS = "Airwindows"
 _UNUSED = "-"
 _WAIT_SECONDS = 10.0
 _NAME_STEPS = 2000  # many more than Airwindows has inner effects
+_WHOLE_NUMBER = "0"  # how the saved state marks a setting that holds one
 
 
 class PluginError(RuntimeError):
@@ -49,14 +50,19 @@ class SurgeEffects:
         self.plugin_version = self._plugin.version
         self._defaults = {_INITIAL_EFFECT: read_state(self._plugin.preset_data)}
 
-    def load(self, effect: str, settings: tuple[Setting, ...], sample_rate_hz: int) -> None:
+    def load(self, effect: str, settings: tuple[Change, ...], sample_rate_hz: int) -> None:
         """Make a new effect object with these settings."""
         if effect not in self.effect_names:
             raise RequestError(f"unknown effect {effect!r}; `probe` lists the names")
         self._play_silence(sample_rate_hz)  # the effect must be made at the right sample rate
         if effect not in self._defaults:
             self._defaults[effect] = self._read_defaults(effect, sample_rate_hz)
-        state = with_settings(self._defaults[effect], settings)
+        chosen = [setting for setting in settings if isinstance(setting, WholeNumber)]
+        if chosen and effect != AIRWINDOWS:
+            raise RequestError(f"{effect} takes no whole numbers, only Airwindows does")
+        # A knob takes its whole number only once the inner effect exists, so it starts at 0.
+        raws = [s if isinstance(s, Setting) else Setting(s.index, 0.0) for s in settings]
+        state = with_settings(self._defaults[effect], raws)
         self._assign("preset_data", write_state(state, self._plugin.preset_data))
         if effect == AIRWINDOWS:
             self._finish_airwindows(sample_rate_hz)
@@ -64,6 +70,8 @@ class SurgeEffects:
         unused = [setting.index for setting in settings if names[setting.index] == _UNUSED]
         if unused:
             raise RequestError(f"{effect} has no setting at index {unused}")
+        if chosen:
+            self._choose(chosen, sample_rate_hz)
 
     def settings(self) -> tuple[EffectiveSetting, ...]:
         """Every setting the loaded effect uses."""
@@ -79,12 +87,7 @@ class SurgeEffects:
 
         Airwindows must be loaded.
         """
-        found: dict[str, list[float]] = {}
-        for step in range(_NAME_STEPS + 1):
-            raw = step / _NAME_STEPS
-            name = self._plugin._parameters[0].get_text_for_raw_value(raw)
-            found.setdefault(name, []).append(raw)
-        return {name: raws[len(raws) // 2] for name, raws in found.items()}
+        return self._choices(0)
 
     def render(self, audio: Audio, sample_rate_hz: int) -> Audio:
         """Reset the effect and play stereo audio through it. The length stays the same."""
@@ -133,6 +136,37 @@ class SurgeEffects:
         self._play_silence(sample_rate_hz)
         self._play_silence(sample_rate_hz)
         self._wait_for_new_names(before)
+
+    def _choices(self, index: int) -> dict[str, float]:
+        """The texts of a stepped setting in order, each with a raw value that picks it."""
+        found: dict[str, list[float]] = {}
+        for step in range(_NAME_STEPS + 1):
+            raw = step / _NAME_STEPS
+            name = self._plugin._parameters[index].get_text_for_raw_value(raw)
+            found.setdefault(name, []).append(raw)
+        return {name: raws[len(raws) // 2] for name, raws in found.items()}
+
+    def _choose(self, chosen: list[WholeNumber], sample_rate_hz: int) -> None:
+        """Set the whole-number knobs, and check that Surge holds the numbers.
+
+        The state cannot carry them. Surge reads it before it makes the inner effect, while each
+        knob is still a float. It then takes the bits of that float as the whole number.
+        """
+        slots = {setting: setting.index // PARAMETERS_PER_KNOB for setting in chosen}
+        state = read_state(self._plugin.preset_data)
+        for setting, slot in slots.items():
+            if state.get(f"surgevaltype_{slot}") != _WHOLE_NUMBER:
+                raise RequestError(f"index {setting.index} does not hold a whole number")
+            raws = list(self._choices(setting.index).values())
+            if setting.whole >= len(raws):
+                raise RequestError(f"index {setting.index} goes up to {len(raws) - 1}")
+            self._plugin._parameters[setting.index].raw_value = raws[setting.whole]
+        self._play_silence(sample_rate_hz)  # Surge takes the values over when it plays a block
+        state = read_state(self._plugin.preset_data)
+        for setting, slot in slots.items():
+            held = state.get(f"surgeval_{slot}")
+            if held != str(setting.whole):
+                raise PluginError(f"index {setting.index} holds {held}, not {setting.whole}")
 
     def _wait_for_new_names(self, before: tuple[str, ...]) -> None:
         """Wait for the plug-in's own message thread, whose last step is to rename the settings."""
