@@ -1,0 +1,44 @@
+"""What callers see when something goes wrong. These do not need the plug-in."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from conftest import request_line
+
+from surge_driver.audio import write_stereo
+from surge_driver.loading import STUCK_EXIT_CODE
+from surge_driver.profile import _start_process
+from surge_driver.renderer import InProcessRenderer, answer_in_new_process
+
+NO_PLUGIN = Path("/no-such-plugin.vst3")
+
+
+def test_profile_passes_on_a_stuck_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller that retries on the stuck exit code must see it from `profile` too."""
+    stuck = tmp_path / "stuck"
+    stuck.write_text(f"#!/bin/sh\nexit {STUCK_EXIT_CODE}\n", encoding="utf-8")
+    stuck.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(stuck))
+    with pytest.raises(SystemExit) as stopped:
+        _start_process(NO_PLUGIN)
+    assert stopped.value.code == STUCK_EXIT_CODE
+
+
+@pytest.mark.parametrize("fresh_process", [True, False])
+def test_a_failed_render_leaves_no_old_output(tmp_path: Path, *, fresh_process: bool) -> None:
+    """An older file at the output path would look like the result. The input must survive."""
+    source, output = tmp_path / "in.wav", tmp_path / "out.wav"
+    write_stereo(source, np.zeros((2, 64), np.float32), 48_000)
+
+    def answer(line: str) -> bool:
+        if fresh_process:
+            return answer_in_new_process(line, NO_PLUGIN).ok
+        return InProcessRenderer(NO_PLUGIN, reuse_instance=False).answer(line).ok
+
+    output.write_bytes(b"old")
+    assert not answer(request_line(source, output, "EQ"))
+    assert not output.exists()
+    assert not answer(request_line(source, source, "EQ"))
+    assert source.exists()

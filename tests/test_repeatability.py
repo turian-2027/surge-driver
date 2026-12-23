@@ -1,7 +1,7 @@
 """Which effects give the same bytes every time, and from which starting point.
 
-`repeatable_effects.json` lists the effects we rely on. An effect that varies is only reported,
-unless it is on that list.
+`repeatable_effects.json` lists the effects and settings we rely on. Anything else that varies is only
+reported. A listed render must also be heard: neither silent nor the same as the input.
 """
 
 import json
@@ -20,23 +20,47 @@ from conftest import (
     render,
     report,
     request_line,
+    serve,
     synthetic_sound,
     try_serve,
 )
 
 from surge_driver.audio import Audio
 from surge_driver.engine import AIRWINDOWS, BLOCK_FRAMES
+from surge_driver.loading import STUCK_EXIT_CODE
 from surge_driver.wire import Rendered, Reply
 
-LISTED: dict[str, list[str]] = json.loads(
+LISTED: dict[str, dict[str, list[str]]] = json.loads(
     Path(__file__).with_name("repeatable_effects.json").read_text(encoding="utf-8")
 )
 STEPS = ("First", "Again", "After a long echo", "After an odd length")
 KNOB_RAW = 0.7  # wakes noise and modulation that the defaults leave off
 IDENTICAL = "identical"
+UNHEARD_DB = -60
 
-Summary = dict[str, dict[str, str]]
-
+# These keep the effect audible in one second: short delays, and Nimbus not frozen while empty.
+SPECIAL_KNOBS = {
+    "Delay": {"Left": 0.3, "Right": 0.3},
+    "Floaty Delay": {"Time": 0.3},
+    "Frequency Shifter": {"Time": 0.3},
+    "Nimbus": {"Freeze": 0.0},
+}
+# Choices that decide whether random numbers are used, with the names the plug-in shows.
+CHOICES = {
+    "Phaser": (
+        "Waveform",
+        ("Sine", "Triangle", "Ramp", "Saw", "Square", "Noise", "Sample & Hold"),
+    ),
+    "Flanger": (
+        "Waveform",
+        ("Sine", "Triangle", "Sawtooth", "Noise", "Sample & Hold", "Square"),
+    ),
+    "Neuron": (
+        "Waveform",
+        ("Sine", "Triangle", "Sawtooth", "Noise", "Sample & Hold", "Square"),
+    ),
+    "Nimbus": ("Mode", ("Granularizer", "Pitch Shifter", "Looping Delay", "Spectral Madness")),
+}
 
 class Case(NamedTuple):
     """One effect at one group of settings."""
@@ -45,12 +69,16 @@ class Case(NamedTuple):
     variant: str
 
 
+Summary = dict[Case, dict[str, str]]
+
+
 class Setup(NamedTuple):
     """Two fresh-process renders of every case, which everything else is compared with."""
 
     source: Path
     odd_source: Path
     folder: Path
+    knobs: dict[str, dict[str, int]]
     settings: dict[Case, dict[int, float]]
     first: dict[Case, Run]
     second: dict[Case, Run]
@@ -62,7 +90,7 @@ class Setup(NamedTuple):
 
 
 def _output(folder: Path, case: Case, attempt: str) -> Path:
-    return folder / f"{case.effect}-{case.variant}-{attempt}.wav".replace(" ", "_")
+    return folder / f"{case.effect}-{case.variant}-{attempt}.wav".replace(" ", "_").replace(":", "")
 
 
 def _problem(run: Run) -> str | None:
@@ -90,18 +118,47 @@ def _compare(reply: Reply, reference: Reply) -> str:
     return f"{level_db(sound - expected, louder):.1f} dB"
 
 
-def _knobs(run: Run) -> list[int]:
-    settings = [s for reply in run.replies if isinstance(reply, Rendered) for s in reply.settings]
-    return [setting.index for setting in settings if setting.index % 5 == 0]
+def _read_knobs(source: Path, folder: Path) -> dict[str, dict[str, int]]:
+    """Return every effect's knobs by name, read through one instance."""
+    for _ in range(4):
+        command = [sys.executable, "-m", "surge_driver", "probe"]
+        probe = subprocess.run(command, stdout=subprocess.PIPE, timeout=20, check=False)
+        if probe.returncode != STUCK_EXIT_CODE:
+            break
+    effects = json.loads(probe.stdout)["effects"]
+    lines = [request_line(source, folder / "knobs.wav", effect) for effect in effects]
+    replies = [reply for reply in serve(lines, "reset-instance") if isinstance(reply, Rendered)]
+    return {
+        reply.effect: {s.name: s.index for s in reply.settings if s.index % 5 == 0}
+        for reply in replies
+    }
 
 
-def _long_echo(source: Path, folder: Path) -> str:
+def _find(knobs: dict[str, int], ending: str) -> int:
+    (index,) = [index for name, index in knobs.items() if name.endswith(ending)]
+    return index
+
+
+def _variants(effect: str, knobs: dict[str, int]) -> dict[str, dict[int, float]]:
+    """Return the groups of settings to test. Nothing of the input is mixed back in."""
+    if effect == AIRWINDOWS:  # knob 0 picks one of many effects, which then renames the others
+        return {"defaults": {}, f"FX at {KNOB_RAW}": {0: KNOB_RAW}}
+    wet = {index: 1.0 for name, index in knobs.items() if name.endswith("Mix")}
+    special = {_find(knobs, ending): raw for ending, raw in SPECIAL_KNOBS.get(effect, {}).items()}
+    moved = dict.fromkeys(knobs.values(), KNOB_RAW) | special | wet
+    if effect not in CHOICES:
+        return {"defaults": wet, f"knobs at {KNOB_RAW}": moved}
+    ending, names = CHOICES[effect]
+    knob = _find(knobs, ending)
+    return {"defaults": wet} | {
+        f"{ending}: {name}": moved | {knob: position / (len(names) - 1)}
+        for position, name in enumerate(names)
+    }
+
+
+def _long_echo(source: Path, folder: Path, knobs: dict[str, int]) -> str:
     output = folder / "echo.wav"
-    delay = render(request_line(source, output, "Delay")).settings
-    feedback, mix = (
-        next(s.index for s in delay if s.index % 5 == 0 and s.name.endswith(ending))
-        for ending in ("Feedback", "Mix")
-    )
+    feedback, mix = _find(knobs, "Feedback"), _find(knobs, "Mix")
     settings = {feedback: 0.9, mix: 1.0}
     line = request_line(source, output, "Delay", settings=settings, tail_seconds=2)
     render(line)
@@ -118,73 +175,74 @@ def setup(
     folder = tmp_path_factory.mktemp("repeat")
     source = make_input("repeat", synthetic_sound())
     odd_source = make_input("odd", synthetic_sound(47 * BLOCK_FRAMES + 7))
-    command = [sys.executable, "-m", "surge_driver", "probe"]
-    effects = json.loads(subprocess.check_output(command, timeout=20))["effects"]
-    settings: dict[Case, dict[int, float]] = {Case(effect, "defaults"): {} for effect in effects}
+    knobs = _read_knobs(source, folder)
+    settings = {
+        Case(effect, variant): values
+        for effect, names in knobs.items()
+        for variant, values in _variants(effect, names).items()
+    }
 
-    def render_all(cases: list[Case], attempt: str) -> dict[Case, Run]:
+    def render_all(attempt: str) -> dict[Case, Run]:
         def once(case: Case) -> Run:
             output = _output(folder, case, attempt)
             line = request_line(source, output, case.effect, settings=settings[case])
             return try_serve([line], "fresh-process")
 
         with ThreadPoolExecutor(4) as pool:
-            return dict(zip(cases, pool.map(once, cases), strict=True))
+            return dict(zip(settings, pool.map(once, settings), strict=True))
 
-    first = render_all(list(settings), "1")
-    for case, run in first.items():
-        knobs = _knobs(run)
-        # In Airwindows, knob 0 picks one of many effects, which then renames the others.
-        chosen = knobs[:1] if case.effect == AIRWINDOWS else knobs
-        if chosen:
-            settings[Case(case.effect, f"knobs at {KNOB_RAW}")] = dict.fromkeys(chosen, KNOB_RAW)
-    first |= render_all([case for case in settings if case not in first], "1")
-    second = render_all(list(settings), "2")
+    first = render_all("1")
+    second = render_all("2")
     _report_precision(first, settings)
-    echo = _long_echo(source, folder)
-    return Setup(source, odd_source, folder, settings, first, second, echo)
+    echo = _long_echo(source, folder, knobs["Delay"])
+    return Setup(source, odd_source, folder, knobs, settings, first, second, echo)
 
 
 def _report_precision(first: dict[Case, Run], settings: dict[Case, dict[int, float]]) -> None:
-    rows = []
-    for case, asked in settings.items():
+    rows = {}
+    for case, values in settings.items():
+        asked = [index for index, raw in values.items() if raw == KNOB_RAW]
         if not asked or _problem(first[case]):
             continue
         (reply,) = first[case].replies
         assert isinstance(reply, Rendered)
         used = {setting.index: setting.raw for setting in reply.settings}
-        exact = sum(abs(used.get(index, -1) - raw) < 1e-6 for index, raw in asked.items())
-        rows.append({"Effect": case.effect, "Knobs": len(asked), "Exact to 1e-6": exact,
+        exact = sum(abs(used.get(index, -1) - KNOB_RAW) < 1e-6 for index in asked)
+        rows.setdefault(case.effect, {"Effect": case.effect, "Knobs": len(asked), "Exact to 1e-6": exact,
                      "Rounded to a step": len(asked) - exact})
-    report("precision", f"Knobs that report back the raw value {KNOB_RAW}", rows)
+    report("precision", f"Knobs that report back the raw value {KNOB_RAW}", list(rows.values()))
 
 
 @pytest.fixture(scope="module")
 def summary() -> Iterator[Summary]:
-    """One row per effect, reported once every test has filled in its column."""
+    """One row per case, reported once every test has filled in its column."""
     rows: Summary = {}
     yield rows
-    table = [{"Effect": effect, **columns} for effect, columns in rows.items()]
+    table = [
+        {"Effect": case.effect, "Settings": case.variant, **columns}
+        for case, columns in rows.items()
+    ]
     report("repeatability", "Is every render identical? If not, the largest difference", table)
 
 
 def _conclude(mode: str, results: dict[Case, list[str]], summary: Summary) -> None:
-    """Add a column to the summary, then fail if a render broke or a listed effect changed."""
-    by_effect: dict[str, list[str]] = {}
-    for case, cells in results.items():
-        by_effect.setdefault(case.effect, []).extend(cells)
+    """Add a column to the summary, then fail if a render broke or a listed one changed."""
     broken = {}
-    for effect, cells in by_effect.items():
+    for case, cells in results.items():
         levels = [float(cell.split()[0]) for cell in cells if cell.endswith(" dB")]
         problems = [cell for cell in cells if cell != IDENTICAL and not cell.endswith(" dB")]
         worst = f"{max(levels):.1f} dB" if levels else IDENTICAL
-        summary.setdefault(effect, {})[mode] = problems[0] if problems else worst
+        summary.setdefault(case, {})[mode] = problems[0] if problems else worst
         if problems:
-            broken[effect] = problems
+            broken[case] = problems
     assert not broken, "these renders did not finish"
-    assert set(LISTED[mode]) <= set(by_effect), "the list names an effect that does not exist"
-    changed = [effect for effect in LISTED[mode] if summary[effect][mode] != IDENTICAL]
+    listed = [Case(effect, variant) for effect, names in LISTED[mode].items() for variant in names]
+    unknown = [case for case in listed if case not in results]
+    assert not unknown, "the list names something that is not tested"
+    changed = [case for case in listed if summary[case][mode] != IDENTICAL]
     assert not changed, f"listed as repeatable for {mode}, but the bytes changed"
+    unheard = [case for case in listed if summary[case].get("Heard") == "no"]
+    assert not unheard, "listed, but the effect was not heard"
 
 
 def test_fresh_processes(setup: Setup, summary: Summary) -> None:
@@ -195,18 +253,45 @@ def test_fresh_processes(setup: Setup, summary: Summary) -> None:
     for case in setup.settings:
         runs = (setup.first[case], setup.second[case])
         problems = [problem for run in runs if (problem := _problem(run))]
-        result = problems[0] if problems else _compare(runs[1].replies[0], runs[0].replies[0])
-        level = "" if problems else (
-            f"{level_db(read_output(setup.output(case, '1')), sound):.1f}"
+        if problems:
+            results[case] = problems
+            continue
+        results[case] = [_compare(runs[1].replies[0], runs[0].replies[0])]
+        output = read_output(setup.output(case, "1"))
+        level, change = level_db(output, sound), level_db(output - sound, sound)
+        summary[case] = {"Heard": "yes" if min(level, change) > UNHEARD_DB else "no"}
+        stuck = sum(
+            reply.load_attempts - 1
+            for run in runs
+            for reply in run.replies
+            if isinstance(reply, Rendered)
         )
-        results[case] = [result]
-        stuck = sum(r.load_attempts - 1 for run in runs for r in run.replies
-                    if isinstance(r, Rendered))
-        rows.append({"Effect": case.effect, "Settings": case.variant, "Second render": result,
-                     "Level next to the input (dB)": level,
-                     "Stuck loads": stuck})
-    report("fresh-process", "Two renders in fresh processes", rows)
+        rows.append(
+            {
+                "Effect": case.effect,
+                "Settings": case.variant,
+                "Level next to the input (dB)": f"{level:.1f}",
+                "Change to the input (dB)": f"{change:.1f}",
+                "Stuck loads": stuck,
+            }
+        )
+    report("heard", "How loud each effect is, and how much it changes the input", rows)
     _conclude("fresh-process", results, summary)
+
+
+@pytest.mark.parametrize("effect", CHOICES)
+def test_every_choice_is_heard(setup: Setup, effect: str) -> None:
+    """Each choice must be the one the plug-in names, and must sound different from the others."""
+    ending, names = CHOICES[effect]
+    outputs = set()
+    for name in names:
+        case = Case(effect, f"{ending}: {name}")
+        (reply,) = setup.first[case].replies
+        assert isinstance(reply, Rendered)
+        shown = {setting.index: setting.text for setting in reply.settings}
+        assert shown[_find(setup.knobs[effect], ending)] == name
+        outputs.add(setup.output(case, "1").read_bytes())
+    assert len(outputs) == len(names), "two choices gave the same sound"
 
 
 @pytest.mark.parametrize("mode", ["fresh-instance", "reset-instance"])

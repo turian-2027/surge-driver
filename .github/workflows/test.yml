@@ -37,7 +37,12 @@ jobs:
           sudo apt-get install -qy --no-install-recommends "$RUNNER_TEMP/surge.deb" xvfb
       - name: Find out whether the plug-in needs a display
         run: |
-          if timeout 120 uv run --locked surge-driver probe --effect EQ; then
+          for attempt in 1 2 3 4 5; do
+            code=0
+            timeout 60 uv run --locked surge-driver probe --effect EQ || code=$?
+            [ "$code" -eq 75 ] || break # 75 means stuck while loading, whatever the display
+          done
+          if [ "$code" -eq 0 ]; then
             echo "Loads without a display: yes" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "DISPLAY_WRAPPER=" >> "$GITHUB_ENV"
           else

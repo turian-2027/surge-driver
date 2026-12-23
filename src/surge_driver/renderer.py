@@ -54,7 +54,9 @@ class InProcessRenderer:
     def answer(self, line: str) -> Reply:
         """Answer one request line. A failed render also drops the instance."""
         try:
-            return self._render(parse_request(line))
+            request = parse_request(line)
+            _discard_old_output(request)
+            return self._render(request)
         except (ImportError, OSError, RuntimeError, ValueError) as error:
             self.close()
             return Failed(f"{type(error).__name__}: {error}")
@@ -76,6 +78,15 @@ class InProcessRenderer:
         )
 
 
+def _discard_old_output(request: Request) -> None:
+    """Remove an older output file, so that a failed render cannot leave one that looks new."""
+    output = Path(request.output_path)
+    if output.exists():
+        if output.samefile(request.input_path):
+            raise ValueError("the output path is the input file")
+        output.unlink()
+
+
 def answer_in_new_process(line: str, plugin_path: Path) -> Reply:
     """Answer one request line in a new process.
 
@@ -83,7 +94,9 @@ def answer_in_new_process(line: str, plugin_path: Path) -> Reply:
     Each one says so on stderr, and the reply counts them.
     """
     try:
-        request = to_line(parse_request(line))
+        parsed = parse_request(line)
+        _discard_old_output(parsed)
+        request = to_line(parsed)
         attempts = 1
         done = _run_render(request, plugin_path)
         while done.returncode == STUCK_EXIT_CODE and attempts < _LOAD_ATTEMPTS:
