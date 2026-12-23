@@ -54,12 +54,16 @@ def _resident_mb() -> float:
 def _profile_memory(plugin_path: Path) -> Row:
     fresh = InProcessRenderer(plugin_path, reuse_instance=False)
     second = np.random.default_rng(0).uniform(-0.25, 0.25, (2, RATE_HZ)).astype(np.float32)
-    before = _resident_mb()
-    for _ in range(_MEMORY_RENDERS):
+
+    def render_once() -> None:
         instance = fresh.engine()
         instance.load(_EFFECT, (), RATE_HZ)
         instance.render(second, RATE_HZ)
-        del instance  # so that the next call can free it
+
+    render_once()  # the first one also loads the libraries, which is not growth
+    before = _resident_mb()
+    for _ in range(_MEMORY_RENDERS):
+        render_once()
     after = _resident_mb()
     return {"Renders": _MEMORY_RENDERS, "Before (MB)": round(before), "After (MB)": round(after)}
 
