@@ -49,6 +49,15 @@ Surge XT Effects 1.4.0 has a race while it loads: now and then its message threa
 - With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
 - `render`, `probe` and `profile` also exit with code 75.
 
+## Which renders repeat
+
+`make test` renders every effect at its defaults, and again with every knob at 0.7, and compares the bytes. [repeatable_effects.json](tests/repeatable_effects.json) lists the effects that must not change; any other difference is only reported.
+
+- Flanger, Combulator, Tape and Spring Reverb give a different file each time at 0.7, even in fresh processes. They repeat at their defaults.
+- Vocoder and Audio Input read a second input that this driver cannot supply. Surge never clears that memory, so now and then they play whatever was in it. Without it, Vocoder at its defaults is silent.
+- With `reset-instance`, more effects vary, because a reset does not clear everything the previous render left behind.
+- Airwindows is a collection, and only two of its effects are tested.
+
 ## Profile
 
 `profile` times loading, resetting and rendering, and measures memory growth.

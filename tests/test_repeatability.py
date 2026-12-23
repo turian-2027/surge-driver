@@ -76,7 +76,11 @@ def _problem(run: Run) -> str | None:
 def _compare(reply: Reply, reference: Reply) -> str:
     """Return "identical", or how loud the difference is next to the louder of the two."""
     assert isinstance(reply, Rendered) and isinstance(reference, Rendered)
-    if reply.settings != reference.settings:
+    used, expected_settings = (
+        {setting.index: setting.raw for setting in rendered.settings}
+        for rendered in (reply, reference)
+    )
+    if used != pytest.approx(expected_settings, abs=1e-6):  # the plug-in rounds the last bit
         return "used other settings"
     paths = Path(reply.output_path), Path(reference.output_path)
     if paths[0].read_bytes() == paths[1].read_bytes():

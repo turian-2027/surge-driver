@@ -1,9 +1,9 @@
 """A time limit for loading the plug-in, which can get stuck for good.
 
-Surge XT Effects 1.4.0 has a race in its constructor. It queues an update for its own message
-thread before it has set the callback which that update runs. If the thread is quick enough, it
-calls an empty function, the exception ends the thread, and loading then waits for it forever.
-Nothing outside the plug-in can undo that, so the only way on is a new process.
+Surge XT Effects 1.4.0 has a race in its constructor (`SurgefxAudioProcessor`). It queues an update
+for its own message thread before it sets `paramChangeListener`, which that update calls. If the
+thread gets there first, it calls an empty function, and the exception ends the thread. Loading
+then waits for that thread forever. The driver cannot revive it, so the way on is a new process.
 """
 
 import os
