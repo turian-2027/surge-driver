@@ -89,9 +89,9 @@ If `ffmpeg` is installed, its `equalizer` and `chorus` filters run on the same f
 
 ## Where modulation starts
 
-Chorus, Flanger and Phaser start their modulation at the same phase in every fresh process or instance. At a slow rate, a short sound hears only the first part of the cycle.
+**Every render of Chorus, Flanger or Phaser in a fresh process or instance begins at the same point of its modulation cycle.** At a slow rate, a short sound hears only the first part of the cycle, and always the same part.
 
-- **No knob sets the starting phase.** Silence before the sound does it: at 1 Hz, 0.25 s of silence moves the start on by a quarter of a cycle.
+- **To start elsewhere, put silence before the sound.** At 1 Hz, 0.25 s of silence moves the start on by a quarter of a cycle. No knob sets the starting phase.
 - **Flanger** by default (Count 4, Spacing 0) spreads four delays evenly over the cycle, so a shift of a quarter or a half sounds the same. Smaller shifts do not.
 - **Phaser** can also stand still: switch its Rate off (the fourth index after the knob) and the Rate knob becomes the phase. Its Depth is 0 by default, which means no modulation at all.
 
