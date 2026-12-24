@@ -10,7 +10,7 @@ import pytest
 
 from surge_driver.audio import write_stereo
 from surge_driver.state import read_state, with_settings, write_state
-from surge_driver.wire import RequestError, Setting, WholeNumber, parse_request, to_line
+from surge_driver.wire import RequestError, Setting, parse_request
 
 GOOD = '{"input_path": "a.wav", "output_path": "b.wav", "effect": "EQ", "settings": %s%s}'
 
@@ -20,13 +20,6 @@ def test_a_good_request_is_read_in_full() -> None:
     request = parse_request(GOOD % ('[{"index": 5, "raw": 0.123456789}]', ""))
     assert request.settings == (Setting(5, 0.123456789),)
     assert request.tail_seconds == 0
-
-
-def test_a_whole_number_survives_the_trip_to_a_new_process() -> None:
-    """The request is written again for each render process, and must stay the same."""
-    request = parse_request(GOOD % ('[{"index": 5, "whole": 2}, {"index": 0, "raw": 0.5}]', ""))
-    assert request.settings == (WholeNumber(5, 2), Setting(0, 0.5))
-    assert parse_request(to_line(request)) == request
 
 
 @pytest.mark.parametrize(
@@ -39,12 +32,6 @@ def test_a_whole_number_survives_the_trip_to_a_new_process() -> None:
         ('[{"index": 0, "raw": true}]', ""),
         ('[{"index": 1, "raw": 0.5}]', ""),
         ('[{"index": 60, "raw": 0}]', ""),
-        ('[{"index": 5}]', ""),
-        ('[{"index": 5, "raw": 0, "whole": 0}]', ""),
-        ('[{"index": 5, "whole": 0.5}]', ""),
-        ('[{"index": 5, "whole": -1}]', ""),
-        ('[{"index": 0, "whole": 1}]', ""),
-        ('[{"index": 6, "whole": 1}]', ""),
         ('[{"index": 0, "raw": 0, "name": "x"}]', ""),
         ('[{"index": 0, "raw": 0}, {"index": 0, "raw": 1}]', ""),
         ("[]", ', "tail_seconds": -1'),

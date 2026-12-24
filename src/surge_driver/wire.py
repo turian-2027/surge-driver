@@ -22,24 +22,13 @@ class Setting:
 
 
 @dataclass(frozen=True, slots=True)
-class WholeNumber:
-    """The choice to make on an Airwindows knob that holds a whole number."""
-
-    index: int
-    whole: int
-
-
-Change = Setting | WholeNumber
-
-
-@dataclass(frozen=True, slots=True)
 class Request:
     """One file to render through one effect."""
 
     input_path: str
     output_path: str
     effect: str
-    settings: tuple[Change, ...]
+    settings: tuple[Setting, ...]
     tail_seconds: float
 
 
@@ -106,12 +95,6 @@ def _parse(line: str, definition: str) -> dict[str, Any]:
     return parsed
 
 
-def _change(value: dict[str, Any]) -> Change:
-    if "whole" in value:
-        return WholeNumber(int(value["index"]), int(value["whole"]))
-    return Setting(int(value["index"]), float(value["raw"]))
-
-
 def parse_setting(line: str) -> Setting:
     """Read one setting object."""
     value = _parse(line, "setting")
@@ -121,7 +104,7 @@ def parse_setting(line: str) -> Setting:
 def parse_request(line: str) -> Request:
     """Read one request line."""
     value = _parse(line, "request")
-    settings = tuple(_change(setting) for setting in value["settings"])
+    settings = tuple(Setting(int(s["index"]), float(s["raw"])) for s in value["settings"])
     if len({setting.index for setting in settings}) != len(settings):
         raise RequestError("a setting index appears twice")
     return Request(

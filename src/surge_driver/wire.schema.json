@@ -22,14 +22,11 @@
     "setting": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["index"],
-      "oneOf": [{"required": ["raw"]}, {"required": ["whole"]}],
+      "required": ["index", "raw"],
       "properties": {
         "index": {"type": "integer", "minimum": 0, "maximum": 59, "description": "Parameter index as `probe` lists it. Multiples of 5 are knobs. The four after each knob are its on/off switches."},
-        "raw": {"type": "number", "minimum": 0, "maximum": 1, "description": "Raw plug-in value. A switch takes 0 or 1."},
-        "whole": {"type": "integer", "minimum": 0, "description": "In place of raw, the number of a choice, for a knob of an Airwindows inner effect that holds a whole number."}
+        "raw": {"type": "number", "minimum": 0, "maximum": 1, "description": "Raw plug-in value. A switch takes 0 or 1."}
       },
-      "dependentSchemas": {"whole": {"properties": {"index": {"minimum": 5, "multipleOf": 5}}}},
       "if": {"properties": {"index": {"multipleOf": 5}}},
       "else": {"properties": {"raw": {"enum": [0, 1]}}}
     },
