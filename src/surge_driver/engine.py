@@ -60,7 +60,8 @@ class SurgeEffects:
         chosen = [setting for setting in settings if isinstance(setting, WholeNumber)]
         if chosen and effect != AIRWINDOWS:
             raise RequestError(f"{effect} takes no whole numbers, only Airwindows does")
-        # A knob takes its whole number only once the inner effect exists, so it starts at 0.
+        # A choice's place on the knob depends on the last choice, which only the made inner effect
+        # tells. So the knob starts at 0 and is turned afterwards.
         raws = [s if isinstance(s, Setting) else Setting(s.index, 0.0) for s in settings]
         state = with_settings(self._defaults[effect], raws)
         self._assign("preset_data", write_state(state, self._plugin.preset_data))
@@ -143,10 +144,9 @@ class SurgeEffects:
         self._wait_for_new_names(before)
 
     def _choose(self, chosen: list[WholeNumber], sample_rate_hz: int) -> None:
-        """Set the whole-number knobs, and check that Surge holds the numbers.
+        """Turn the whole-number knobs to the chosen numbers, and check that Surge holds them.
 
-        The state cannot carry them. Surge reads it before it makes the inner effect, while each
-        knob is still a float. It then takes the bits of that float as the whole number.
+        This plays two blocks of silence that a raw value does not need, so the render starts later.
         """
         slots = {setting: setting.index // PARAMETERS_PER_KNOB for setting in chosen}
         state = read_state(self._plugin.preset_data)

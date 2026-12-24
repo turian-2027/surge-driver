@@ -35,7 +35,7 @@ def test_the_first_and_last_choice_play(
     make_input: Callable[[str, Audio], Path],
     tmp_path: Path,
 ) -> None:
-    """Without this, every choice but the first plays as some other one, with no error."""
+    """A choice, by number or by raw value, must not silently play as some other one."""
     source = make_input("sound", synthetic_sound())
     knob, last = KNOBS[inner]
     shown = probe("--effect", "Airwindows", "--set", f"0={choices[inner]}")["settings"]
@@ -48,14 +48,20 @@ def test_the_first_and_last_choice_play(
         whole_numbers = {index: whole}
         return request_line(source, output, "Airwindows", settings=kept, whole=whole_numbers)
 
-    raw_top = settings | {5 * knob: 1.0}
-    first, final, above, on_a_float, by_raw = serve(
+    def raw_line(name: str, n: int) -> str:
+        place = {5 * knob: 0.005 + 0.99 * n / last}
+        output = tmp_path / f"{name}.wav"
+        return request_line(source, output, "Airwindows", settings=settings | place)
+
+    first, second, final, above, on_a_float, raw_second, raw_final = serve(
         [
             line("first", 5 * knob, 0),
+            line("second", 5 * knob, 1),
             line("last", 5 * knob, last),
             line("above", 5 * knob, last + 1),
             line("float", others[0], 0),
-            request_line(source, tmp_path / "raw.wav", "Airwindows", settings=raw_top),
+            raw_line("raw_second", 1),
+            raw_line("raw_last", last),
         ]
     )
     assert isinstance(first, Rendered), first
@@ -67,15 +73,18 @@ def test_the_first_and_last_choice_play(
     assert f"goes up to {last}" in above.error
     assert isinstance(on_a_float, Failed)
     assert "does not hold a whole number" in on_a_float.error
-    assert isinstance(by_raw, Rendered), by_raw
-    # The reason for `whole`, which the README states: the top raw value still plays the first.
-    assert {s.index: s.text for s in by_raw.settings}[5 * knob] == texts[0]
+    # The README's formula: a raw value reaches the same choice as its number.
+    for by_number, by_raw in ((second, raw_second), (final, raw_final)):
+        assert isinstance(by_number, Rendered), by_number
+        assert isinstance(by_raw, Rendered), by_raw
+        shown = [{s.index: s.text for s in r.settings}[5 * knob] for r in (by_number, by_raw)]
+        assert shown[0] == shown[1]
 
 
 def test_other_effects_take_no_whole_numbers(
     make_input: Callable[[str, Audio], Path], tmp_path: Path
 ) -> None:
-    """Their stepped knobs already take raw values, and one way to set a knob is enough."""
+    """Their knobs take raw values only, so a whole number there must not be silently dropped."""
     source = make_input("sound", synthetic_sound())
     (reply,) = serve([request_line(source, tmp_path / "out.wav", "Chorus", whole={5: 0})])
     assert isinstance(reply, Failed)
