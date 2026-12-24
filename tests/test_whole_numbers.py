@@ -48,12 +48,14 @@ def test_the_first_and_last_choice_play(
         whole_numbers = {index: whole}
         return request_line(source, output, "Airwindows", settings=kept, whole=whole_numbers)
 
-    first, final, above, on_a_float = serve(
+    raw_top = settings | {5 * knob: 1.0}
+    first, final, above, on_a_float, by_raw = serve(
         [
             line("first", 5 * knob, 0),
             line("last", 5 * knob, last),
             line("above", 5 * knob, last + 1),
             line("float", others[0], 0),
+            request_line(source, tmp_path / "raw.wav", "Airwindows", settings=raw_top),
         ]
     )
     assert isinstance(first, Rendered), first
@@ -65,6 +67,9 @@ def test_the_first_and_last_choice_play(
     assert f"goes up to {last}" in above.error
     assert isinstance(on_a_float, Failed)
     assert "does not hold a whole number" in on_a_float.error
+    assert isinstance(by_raw, Rendered), by_raw
+    # The reason for `whole`, which the README states: the top raw value still plays the first.
+    assert {s.index: s.text for s in by_raw.settings}[5 * knob] == texts[0]
 
 
 def test_other_effects_take_no_whole_numbers(

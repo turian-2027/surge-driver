@@ -87,7 +87,12 @@ class SurgeEffects:
 
         Airwindows must be loaded.
         """
-        return self._choices(0)
+        found: dict[str, list[float]] = {}
+        for step in range(_NAME_STEPS + 1):
+            raw = step / _NAME_STEPS
+            name = self._plugin._parameters[0].get_text_for_raw_value(raw)
+            found.setdefault(name, []).append(raw)
+        return {name: raws[len(raws) // 2] for name, raws in found.items()}
 
     def render(self, audio: Audio, sample_rate_hz: int) -> Audio:
         """Reset the effect and play stereo audio through it. The length stays the same."""
@@ -137,15 +142,6 @@ class SurgeEffects:
         self._play_silence(sample_rate_hz)
         self._wait_for_new_names(before)
 
-    def _choices(self, index: int) -> dict[str, float]:
-        """The texts of a stepped setting in order, each with a raw value that picks it."""
-        found: dict[str, list[float]] = {}
-        for step in range(_NAME_STEPS + 1):
-            raw = step / _NAME_STEPS
-            name = self._plugin._parameters[index].get_text_for_raw_value(raw)
-            found.setdefault(name, []).append(raw)
-        return {name: raws[len(raws) // 2] for name, raws in found.items()}
-
     def _choose(self, chosen: list[WholeNumber], sample_rate_hz: int) -> None:
         """Set the whole-number knobs, and check that Surge holds the numbers.
 
@@ -157,16 +153,28 @@ class SurgeEffects:
         for setting, slot in slots.items():
             if state.get(f"surgevaltype_{slot}") != _WHOLE_NUMBER:
                 raise RequestError(f"index {setting.index} does not hold a whole number")
-            raws = list(self._choices(setting.index).values())
-            if setting.whole >= len(raws):
-                raise RequestError(f"index {setting.index} goes up to {len(raws) - 1}")
-            self._plugin._parameters[setting.index].raw_value = raws[setting.whole]
-        self._play_silence(sample_rate_hz)  # Surge takes the values over when it plays a block
-        state = read_state(self._plugin.preset_data)
+        # The top of the knob picks its last choice. The texts cannot be counted instead: two of
+        # Voice Of The Starship's choices show the same one.
+        held = self._turn({setting.index: 1.0 for setting in slots}, sample_rate_hz)
+        raws: dict[int, float] = {}
         for setting, slot in slots.items():
-            held = state.get(f"surgeval_{slot}")
-            if held != str(setting.whole):
-                raise PluginError(f"index {setting.index} holds {held}, not {setting.whole}")
+            last = int(held.attrib[f"surgeval_{slot}"])
+            if setting.whole > last:
+                raise RequestError(f"index {setting.index} goes up to {last}")
+            # Surge's own place for a choice on a knob: Parameter::intScaledToFloat.
+            raws[setting.index] = 0.005 + 0.99 * setting.whole / last
+        held = self._turn(raws, sample_rate_hz)
+        for setting, slot in slots.items():
+            number = held.get(f"surgeval_{slot}")
+            if number != str(setting.whole):
+                raise PluginError(f"index {setting.index} holds {number}, not {setting.whole}")
+
+    def _turn(self, raws: dict[int, float], sample_rate_hz: int) -> ET.Element:
+        """Turn knobs of the loaded effect, and read the state that Surge then holds."""
+        for index, raw in raws.items():
+            self._plugin._parameters[index].raw_value = raw
+        self._play_silence(sample_rate_hz)  # Surge takes the values over when it plays a block
+        return read_state(self._plugin.preset_data)
 
     def _wait_for_new_names(self, before: tuple[str, ...]) -> None:
         """Wait for the plug-in's own message thread, whose last step is to rename the settings."""
