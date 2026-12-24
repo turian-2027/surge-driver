@@ -26,6 +26,8 @@ uv run surge-driver probe --effect EQ --set 0=0.5625
 
 Each setting has an index, a name, a raw value from 0 to 1 and the text Surge shows for it. Indices that are multiples of 5 are knobs. The four after each knob are its on/off switches: tempo sync, extended range, absolute and deactivated. `probe` lists only the ones the effect uses. In Airwindows, knob 0 picks the inner effect and so changes the other names. `probe --effect Airwindows` lists every inner effect with the raw value that picks it. **Set all of its knobs:** any you leave out do not get that inner effect's own defaults.
 
+Seven inner effects have one knob that holds a whole number. A raw value of `0.005 + 0.99 * n / last` picks its choice `n`, counting from 0 to `last`. `last` is 2 for AD Clip, 7 for Buss Colors, 1 for De-Bess, 4 for Focus, 3 for Fracture, 5 for Pocket Verbs and 16 for Voice Of The Starship.
+
 Render one file:
 
 ```sh
