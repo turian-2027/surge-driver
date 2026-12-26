@@ -1,11 +1,15 @@
 name: seed experiment
 on:
   push:
-    branches: [airwindows-seed]
+    branches: [seed-library]
 permissions:
   contents: read
 jobs:
   run:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -24,11 +28,13 @@ jobs:
           echo "$SURGE_SHA256  $RUNNER_TEMP/surge.deb" | sha256sum --check
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends "$RUNNER_TEMP/surge.deb" xvfb
-      - run: gcc -shared -fPIC -O1 -o /tmp/rand_shim.so experiments/rand_shim.c -ldl
+      - run: |
+          gcc -shared -fPIC -O1 -o /tmp/fixed_seeds.so experiments/fixed_seeds.c -ldl
+          echo 'void srand(unsigned s) { (void)s; }' | gcc -shared -fPIC -x c - -o /tmp/no_srand.so
       - run: uv sync --locked
       - name: Run
         run: |
           set -o pipefail
-          xvfb-run -a uv run --locked python experiments/airwindows_seed.py --repeats 5 | tee result.md
+          xvfb-run -a uv run --locked python experiments/airwindows_seed.py --repeats 4 --shard ${{ matrix.shard }} --shards 4 | tee result.md
       - if: always()
         run: head -c 900000 result.md >> "$GITHUB_STEP_SUMMARY"
