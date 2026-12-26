@@ -16,7 +16,8 @@
           "items": {"$ref": "#/$defs/setting"},
           "description": "Settings to change. Each index may appear once. The rest keep the effect's defaults."
         },
-        "tail_seconds": {"type": "number", "minimum": 0, "maximum": 600, "default": 0, "description": "Silence added after the input, so an echo or reverb can ring out."}
+        "tail_seconds": {"type": "number", "minimum": 0, "maximum": 600, "default": 0, "description": "Silence added after the input, so an echo or reverb can ring out."},
+        "seed": {"type": ["integer", "null"], "minimum": 0, "maximum": 4294967295, "default": null, "description": "Decides every random number the effect draws. Without it, random effects differ on every render. Needs a fresh process."}
       }
     },
     "setting": {

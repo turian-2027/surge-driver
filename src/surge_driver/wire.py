@@ -30,6 +30,7 @@ class Request:
     effect: str
     settings: tuple[Setting, ...]
     tail_seconds: float
+    seed: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +114,7 @@ def parse_request(line: str) -> Request:
         effect=value["effect"],
         settings=settings,
         tail_seconds=float(value.get("tail_seconds", 0)),
+        seed=value.get("seed"),
     )
 
 

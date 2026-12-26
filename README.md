@@ -35,6 +35,8 @@ echo '{"input_path": "in.wav", "output_path": "out.wav", "effect": "EQ", "settin
   | uv run surge-driver render
 ```
 
+Some effects draw random numbers and differ on every render. Add `"seed": 7` to a request to choose those numbers: the same seed gives the same file, and another seed gives another draw. A seed needs a C compiler (`cc`) and `serve` with its default `fresh-process`. Everything else refuses it.
+
 `serve` takes the same requests, one per line on stdin, and prints one reply line for each, in order. A bad request gets an error reply and does not stop it. It exits when its input ends.
 
 | `serve --isolation` | Each request gets |
@@ -116,11 +118,12 @@ These settings use random numbers, found by reading the Surge 1.4.0 source:
 | Tape | the Depth or Variance of its Degrade section is above 0 |
 | Spring Reverb | Chaos is above 0, or Knock is on |
 | Nimbus | Granularizer with Density above its centre or any Spread, and parts of Spectral Madness |
-| Airwindows | some of its inner effects, among them the Compresaturator |
+| Airwindows | 27 of its 77 inner effects, among them Galactic and MatrixVerb |
 
+- **To repeat them,** put a `seed` in the request. The driver then loads [fixed_seeds.c](src/surge_driver/fixed_seeds.c) before Surge, which replaces the three sources below.
 - **Seeds:** Tape and Spring Reverb take theirs from the system's random device. Phaser, Flanger, Neuron, Floaty Delay and Combulator take theirs from the clock. All seven differ on every render.
 - **Nimbus:** its generator always starts the same way, but runs on from one render to the next with `reset-instance`.
-- **Airwindows:** it holds many effects. Only two are tested and on the list, the compressors Logical and Pressure, each at one setting.
+- **Airwindows:** its effects start from `rand()`. The VST3 SDK, in both pedalboard and Surge, seeds that from a memory address each time it makes an ID on Linux, so they differ in every process. It holds many effects. Only two are tested and on the list, the compressors Logical and Pressure, each at one setting.
 - **Vocoder and Audio Input:** they read a second input, which this driver cannot supply. Surge never clears that memory, so now and then they play whatever was in it. They are not on the list. Without that input, Vocoder is silent when fully wet.
 - **`reset-instance`:** more effects vary, because something from the previous render stays behind.
 
