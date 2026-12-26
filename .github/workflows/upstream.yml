@@ -1,0 +1,52 @@
+name: surge upstream fixes
+on:
+  push:
+    branches: [surge-upstream-fixes]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fix: memory, test: "Storage Starts With Silent Audio Inputs"}
+          - {fix: neuron, test: "Neuron Plays The Waveform Its Menu Names"}
+    name: ${{ matrix.fix }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TEST: ${{ matrix.test }}
+      PATCH: ${{ github.workspace }}/experiments/${{ matrix.fix }}.patch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy ninja-build libcairo2-dev libxkbcommon-x11-dev libxkbcommon-dev libxcb-cursor-dev libxcb-keysyms1-dev libxcb-util-dev libxrandr-dev libxinerama-dev libxcursor-dev libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev
+      - name: Get Surge main
+        run: |
+          git init -q "$RUNNER_TEMP/surge" && cd "$RUNNER_TEMP/surge"
+          git remote add origin https://github.com/surge-synthesizer/surge
+          git fetch -q --depth 1 origin 0e34802f99ecba745c374294f853ed0a860a510c && git checkout -q FETCH_HEAD
+          git submodule update -q --init --recursive --depth 1 --jobs 8
+          git apply --include='src/surge-testrunner/*' "$PATCH"
+      - name: Build with the test only
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          cmake -S . -B ignore/build -GNinja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build ignore/build --target surge-testrunner
+      - name: The test must fail without the fix
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          if ignore/build/src/surge-testrunner/surge-testrunner "$TEST"; then echo "it passed without the fix"; exit 1; fi
+      - name: Build with the fix
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          git apply --include='src/common/*' "$PATCH"
+          cmake --build ignore/build --target surge-testrunner
+      - name: The test must pass with the fix
+        run: cd "$RUNNER_TEMP/surge" && ignore/build/src/surge-testrunner/surge-testrunner "$TEST"
+      - name: Every Surge test
+        run: cd "$RUNNER_TEMP/surge" && ignore/build/src/surge-testrunner/surge-testrunner
