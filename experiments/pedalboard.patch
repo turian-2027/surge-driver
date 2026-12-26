@@ -1,0 +1,46 @@
+diff --git a/pedalboard/juce_overrides/include_juce_audio_processors.cpp b/pedalboard/juce_overrides/include_juce_audio_processors.cpp
+index e27b422..a1fe78e 100644
+--- a/pedalboard/juce_overrides/include_juce_audio_processors.cpp
++++ b/pedalboard/juce_overrides/include_juce_audio_processors.cpp
+@@ -1 +1,16 @@
++#include <cstdlib>
++#include <random>
++
++#if defined(__linux__)
++// On Linux, the VST3 SDK makes an ID with srand() and rand() in a static
++// initializer. That would reseed the C library's random numbers for the whole
++// process as soon as Pedalboard is imported, so give it a generator of its own.
++static int randomNumberForVST3ID() {
++  static std::random_device device;
++  return static_cast<int>(device() >> 1);
++}
++#define srand(seed) ((void)(seed))
++#define rand() randomNumberForVST3ID()
++#endif
++
+ #include <juce_audio_processors/juce_audio_processors.cpp>
+diff --git a/tests/test_import.py b/tests/test_import.py
+new file mode 100644
+index 0000000..3f5844f
+--- /dev/null
++++ b/tests/test_import.py
+@@ -0,0 +1,19 @@
++import subprocess
++import sys
++
++import pytest
++
++SCRIPT = """
++import ctypes
++libc = ctypes.CDLL(None)
++libc.srand(1)
++expected = [libc.rand() for _ in range(4)]
++libc.srand(1)
++import pedalboard
++assert [libc.rand() for _ in range(4)] == expected
++"""
++
++
++@pytest.mark.skipif(sys.platform != "linux", reason="Loads the C library the Linux way.")
++def test_import_leaves_c_random_numbers_alone():
++    subprocess.run([sys.executable, "-c", SCRIPT], check=True)
