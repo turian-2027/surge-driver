@@ -22,7 +22,7 @@ RANDOM: dict[str, dict[str, float]] = {
     "Tape": {},
     "Spring Reverb": {},
     "Combulator": {},
-    "Floaty Delay": {},
+    "Floaty Delay": {"Time": 0.3},  # so that its echoes fall inside the file
     "Flanger": {"Waveform": 0.7},  # Sample & Hold
     "Phaser": {"Waveform": 0.9},  # Noise or Sample & Hold
     "Neuron": {"Waveform": 1.0},  # shown as Square, but plays noise
