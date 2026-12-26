@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from conftest import (
     airwindows_settings,
     level_db,
@@ -75,3 +76,14 @@ def test_a_seed_needs_a_fresh_process(tmp_path: Path) -> None:
     reply = InProcessRenderer(tmp_path / "none.vst3", reuse_instance=False).answer(line)
     assert not reply.ok
     assert "fresh-process" in reply.error
+
+
+def test_a_seed_that_did_not_load_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linux only warns when it cannot preload a library, so the render would be random."""
+    monkeypatch.setenv("SURGE_DRIVER_SEED", "1")
+    line = request_line(tmp_path / "in.wav", tmp_path / "out.wav", "EQ")
+    reply = InProcessRenderer(tmp_path / "none.vst3", reuse_instance=False).answer(line)
+    assert not reply.ok
+    assert "did not load" in reply.error

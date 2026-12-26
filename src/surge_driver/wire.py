@@ -114,7 +114,7 @@ def parse_request(line: str) -> Request:
         effect=value["effect"],
         settings=settings,
         tail_seconds=float(value.get("tail_seconds", 0)),
-        seed=value.get("seed"),
+        seed=None if value.get("seed") is None else int(value["seed"]),
     )
 
 

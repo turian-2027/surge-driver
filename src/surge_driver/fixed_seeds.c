@@ -9,8 +9,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-typedef int64_t (*clock_function)(void);
 static uint64_t seed;
 
 /* SplitMix64: neighbouring seeds give unrelated numbers. */
@@ -44,5 +44,7 @@ int64_t _ZNSt6chrono3_V212system_clock3nowEv(void) {
     if (dladdr(__builtin_return_address(0), &caller) && caller.dli_fname &&
         strstr(caller.dli_fname, ".vst3/"))
         return (int64_t)(mixed(2) >> 2);
-    return ((clock_function)dlsym(RTLD_NEXT, "_ZNSt6chrono3_V212system_clock3nowEv"))();
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    return now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }

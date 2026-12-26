@@ -12,7 +12,7 @@ import numpy as np
 
 from surge_driver.audio import read_stereo, write_stereo
 from surge_driver.loading import STUCK_EXIT_CODE
-from surge_driver.seeding import seeded_environment
+from surge_driver.seeding import check_seed_is_in_use, seeded_environment
 from surge_driver.wire import (
     Failed,
     Rendered,
@@ -67,6 +67,7 @@ class InProcessRenderer:
             request = parse_request(line)
             if request.seed is not None:
                 raise RequestError("a seed needs `serve --isolation fresh-process`")
+            check_seed_is_in_use()
             _discard_old_output(request)
             return self._render(request)
         except (ImportError, OSError, RuntimeError, ValueError) as error:
