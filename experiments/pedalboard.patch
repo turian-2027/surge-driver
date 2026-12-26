@@ -1,8 +1,9 @@
 diff --git a/pedalboard/juce_overrides/include_juce_audio_processors.cpp b/pedalboard/juce_overrides/include_juce_audio_processors.cpp
-index e27b422..a1fe78e 100644
+index e27b422..8491563 100644
 --- a/pedalboard/juce_overrides/include_juce_audio_processors.cpp
 +++ b/pedalboard/juce_overrides/include_juce_audio_processors.cpp
-@@ -1 +1,16 @@
+@@ -1 +1,17 @@
++#include <algorithm>
 +#include <cstdlib>
 +#include <random>
 +
