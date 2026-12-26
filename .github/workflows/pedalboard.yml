@@ -25,7 +25,7 @@ jobs:
           version: "0.13.13" # 2026-12-04
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -qy libfreetype-dev xorg-dev xvfb pkg-config libasound2-dev libsndfile1
+          sudo apt-get install -qy libfreetype-dev xorg-dev xvfb pkg-config libasound2-dev libsndfile1 pulseaudio
       - name: Get pedalboard and apply the patch
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
@@ -39,7 +39,7 @@ jobs:
           cd "$RUNNER_TEMP/pb"
           uv venv -q --python 3.13
           uv pip install -q -r test-requirements.txt || uv pip install -q pytest numpy
-          CMAKE_BUILD_PARALLEL_LEVEL=4 uv pip install -v . > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          CMAKE_BUILD_PARALLEL_LEVEL=4 uv pip install -v . > build.txt 2>&1 || { grep -n -A8 -E 'error:|error ' build.txt | grep -v -E "='" | head -80; exit 1; }
       - name: The new test
         run: |
           cd "$RUNNER_TEMP/pb" && mkdir "$RUNNER_TEMP/t" && cp -r tests "$RUNNER_TEMP/t/" && cd "$RUNNER_TEMP/t"
@@ -47,4 +47,10 @@ jobs:
           cat out.txt
           if [ "${{ matrix.fix }}" = with ]; then exit $code; else [ $code -eq 1 ] && grep -q '^AssertionError' out.txt; fi
       - name: pedalboard's own plug-in tests
-        run: cd "$RUNNER_TEMP/t" && xvfb-run -a "$RUNNER_TEMP/pb/.venv/bin/python" -m pytest -q --maxfail=20 tests/test_external_plugins.py
+        run: |
+          pulseaudio --start
+          pactl load-module module-null-sink sink_name=test
+          pactl set-default-sink test
+          cd "$RUNNER_TEMP/t"
+          code=0; xvfb-run -a "$RUNNER_TEMP/pb/.venv/bin/python" -X faulthandler -m pytest -v --maxfail=20 tests/test_external_plugins.py > plug.txt 2>&1 || code=$?
+          tail -60 plug.txt; exit $code
