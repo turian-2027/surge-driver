@@ -27,7 +27,7 @@ RANDOM: dict[str, dict[str, float]] = {
     "Phaser": {"Waveform": 0.9},  # Noise or Sample & Hold
     "Neuron": {"Waveform": 1.0},  # shown as Square, but plays noise
 }
-GALACTIC = {"Replace": 0.5, "Brightness": 0.5, "Detune": 0.7, "Bigness": 0.7, "Dry/Wet": 1.0}
+GALACTIC = {"Replace": 0.5, "Brightness": 0.5, "Modulation": 0.7, "Size": 0.7, "Mix": 1.0}
 
 
 def _settings(effect: str, special: dict[str, float]) -> dict[int, float]:
