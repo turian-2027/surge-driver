@@ -1,7 +1,7 @@
-name: surge upstream fixes
+name: neuron overshoot
 on:
   push:
-    branches: [surge-upstream-fixes]
+    branches: [neuron-overshoot]
 permissions:
   contents: read
 jobs:
@@ -9,45 +9,47 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {fix: neuron, test: "Neuron Plays The Waveform Its Menu Names"}
-    name: ${{ matrix.fix }}
+        fix: [without, with]
+    name: ${{ matrix.fix }} the fix
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      TEST: ${{ matrix.test }}
-      PATCH: ${{ github.workspace }}/experiments/${{ matrix.fix }}.patch
+      TEST: "Neuron Modulation Is Smooth Across Blocks"
+      RUN: ignore/build/src/surge-testrunner/surge-testrunner
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
-        with:
-          persist-credentials: false
       - run: |
           sudo apt-get update -q
           sudo apt-get install -qy ninja-build libcairo2-dev libxkbcommon-x11-dev libxkbcommon-dev libxcb-cursor-dev libxcb-keysyms1-dev libxcb-util-dev libxrandr-dev libxinerama-dev libxcursor-dev libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev
-      - name: Get Surge main
+      - name: Get our fork's branch
         run: |
           git init -q "$RUNNER_TEMP/surge" && cd "$RUNNER_TEMP/surge"
-          git remote add origin https://github.com/surge-synthesizer/surge
-          git fetch -q --depth 1 origin 0e34802f99ecba745c374294f853ed0a860a510c && git checkout -q FETCH_HEAD
+          git fetch -q --depth 2 https://github.com/turian/surge bcbf762a477754181222a81d0e945020c1229ca0 && git checkout -q FETCH_HEAD
           git submodule update -q --init --recursive --depth 1 --jobs 8
-          git apply --include='src/surge-testrunner/*' "$PATCH"
-      - name: Build with the test only
+          if [ "${{ matrix.fix }}" = without ]; then git checkout -q HEAD~1 -- src/common; fi
+          git status --short
+      - name: Build
         run: |
           cd "$RUNNER_TEMP/surge"
           cmake -S . -B ignore/build -GNinja -DCMAKE_BUILD_TYPE=Debug
           cmake --build ignore/build --target surge-testrunner
-      - name: The test must fail without the fix
+      - name: The new test
         run: |
           cd "$RUNNER_TEMP/surge"
-          code=0; ignore/build/src/surge-testrunner/surge-testrunner "$TEST" > out.txt 2>&1 || code=$?
+          code=0; $RUN -s "$TEST" > out.txt 2>&1 || code=$?
           cat out.txt
-          [ "$code" -ne 0 ] && grep -q 'REQUIRE( (first != second)' out.txt && ! grep -q SIGABRT out.txt
-      - name: Build with the fix
+          if [ "${{ matrix.fix }}" = with ]; then exit $code; fi
+          [ $code -ne 0 ] && grep -q 'REQUIRE( sharpest < 1.5 )' out.txt && ! grep -q SIGABRT out.txt
+      - name: Every Surge test
+        if: matrix.fix == 'with'
         run: |
           cd "$RUNNER_TEMP/surge"
-          git apply --include='src/common/*' "$PATCH"
+          pids=(); for i in 0 1 2 3; do mkdir -p "$RUNNER_TEMP/home$i"; HOME="$RUNNER_TEMP/home$i" $RUN --shard-count 4 --shard-index $i > shard$i.txt 2>&1 & pids+=($!); done
+          bad=0; for i in 0 1 2 3; do wait ${pids[$i]} || bad=1; tail -4 shard$i.txt; done; exit $bad
+      - name: Every wave at full depth
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          sed -i 's|neuron_lfo_wave\].val.i = 0; // Sine|neuron_lfo_wave].val.i = atoi(getenv("WAVE"));|; s|neuron_lfo_depth\].val.f = 0.25f;|neuron_lfo_depth].val.f = 1.f;|' src/surge-testrunner/UnitTestsFX.cpp
+          grep -c 'getenv("WAVE")' src/surge-testrunner/UnitTestsFX.cpp
           cmake --build ignore/build --target surge-testrunner
-      - name: The test must pass with the fix
-        run: cd "$RUNNER_TEMP/surge" && ignore/build/src/surge-testrunner/surge-testrunner "$TEST"
-      - name: Every Surge test
-        run: cd "$RUNNER_TEMP/surge" && ignore/build/src/surge-testrunner/surge-testrunner
+          crashed=0; for w in 0 1 2 3 4 5; do WAVE=$w $RUN -s "$TEST" > w.txt 2>&1 || true; if grep -q SIGABRT w.txt; then echo "RESULT wave $w: assert"; crashed=$((crashed+1)); else echo "RESULT wave $w: $(grep -m1 -o 'sharpest position.*' w.txt)"; fi; done
+          if [ "${{ matrix.fix }}" = with ]; then [ $crashed -eq 0 ]; else [ $crashed -gt 0 ]; fi
