@@ -8,8 +8,9 @@ help:
 	@echo "make deploy  unsupported"
 
 lint:
-	uv run --locked ruff check
-	uv run --locked mypy
+	uv sync --locked --inexact --no-install-project
+	uv run --no-sync ruff check
+	uv run --no-sync mypy
 
 test:
 	uv run --locked pytest

@@ -31,6 +31,7 @@ select = ["ANN", "B", "BLE", "C90", "D103", "E", "F", "I", "PTH", "RUF", "SIM", 
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
+mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
