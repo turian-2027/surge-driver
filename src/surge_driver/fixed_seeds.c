@@ -27,6 +27,7 @@ __attribute__((constructor)) static void start(void) {
     if (!text || !real) abort();
     seed = strtoull(text, NULL, 10);
     real((unsigned)mixed(1));
+    setenv("SURGE_DRIVER_SEED_LOADED", "1", 1); /* seeding.py checks that we ran */
 }
 
 void srand(unsigned ignored) { (void)ignored; }
