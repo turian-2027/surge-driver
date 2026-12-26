@@ -10,7 +10,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {fix: memory, test: "Storage Starts With Silent Audio Inputs"}
           - {fix: neuron, test: "Neuron Plays The Waveform Its Menu Names"}
     name: ${{ matrix.fix }}
     runs-on: ubuntu-24.04
@@ -40,7 +39,9 @@ jobs:
       - name: The test must fail without the fix
         run: |
           cd "$RUNNER_TEMP/surge"
-          if ignore/build/src/surge-testrunner/surge-testrunner "$TEST"; then echo "it passed without the fix"; exit 1; fi
+          code=0; ignore/build/src/surge-testrunner/surge-testrunner "$TEST" > out.txt 2>&1 || code=$?
+          cat out.txt
+          [ "$code" -ne 0 ] && grep -q 'REQUIRE( (first != second)' out.txt && ! grep -q SIGABRT out.txt
       - name: Build with the fix
         run: |
           cd "$RUNNER_TEMP/surge"

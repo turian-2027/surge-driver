@@ -42,7 +42,7 @@ index 64386c5..1b3d3fd 100644
 +        auto *p = patch.fx[0].p;
 +        p[chowdsp::NeuronEffect::neuron_lfo_wave].val.i = wave;
 +        p[chowdsp::NeuronEffect::neuron_lfo_rate].val.f = 4.f;
-+        p[chowdsp::NeuronEffect::neuron_lfo_depth].val.f = 1.f;
++        p[chowdsp::NeuronEffect::neuron_lfo_depth].val.f = 0.5f;
 +        label = p[chowdsp::NeuronEffect::neuron_lfo_wave].get_display();
 +        patch.copy_globaldata(patch.globaldata);
 +        surge->fx[0]->init();
