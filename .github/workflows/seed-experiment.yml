@@ -1,0 +1,34 @@
+name: seed experiment
+on:
+  push:
+    branches: [airwindows-seed]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SURGE_URL: https://github.com/surge-synthesizer/surge/releases/download/v1.4.0/surge-xt-linux-x64-1.4.0.deb
+      SURGE_SHA256: f3496b6f1eb2714abd3784d60fb3139a6988db0fdc1638a9495d57f2d77bf40b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0, 2026-11-20
+        with:
+          version: "0.13.13" # 2026-12-04
+      - name: Install Surge XT
+        run: |
+          curl -sSfL "$SURGE_URL" -o "$RUNNER_TEMP/surge.deb"
+          echo "$SURGE_SHA256  $RUNNER_TEMP/surge.deb" | sha256sum --check
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends "$RUNNER_TEMP/surge.deb" xvfb
+      - run: gcc -shared -fPIC -O1 -o /tmp/rand_shim.so experiments/rand_shim.c -ldl
+      - run: uv sync --locked
+      - name: Run
+        run: |
+          set -o pipefail
+          xvfb-run -a uv run --locked python experiments/airwindows_seed.py --repeats 5 | tee result.md
+      - if: always()
+        run: head -c 900000 result.md >> "$GITHUB_STEP_SUMMARY"
