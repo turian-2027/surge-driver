@@ -1,0 +1,61 @@
+name: neuron migration
+on:
+  push:
+    branches: [neuron-migration]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [without, with, plugin]
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TEST: "Neuron Patches Keep Their LFO Waveform"
+      RUN: ignore/build/src/surge-testrunner/surge-testrunner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, 2026-07-20
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0, 2026-11-20
+        if: matrix.job == 'plugin'
+        with:
+          version: "0.13.13" # 2026-12-04
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb ninja-build libcairo2-dev libxkbcommon-x11-dev libxkbcommon-dev libxcb-cursor-dev libxcb-keysyms1-dev libxcb-util-dev libxrandr-dev libxinerama-dev libxcursor-dev libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev
+      - name: Get our fork's branch
+        run: |
+          git init -q "$RUNNER_TEMP/surge" && cd "$RUNNER_TEMP/surge"
+          git fetch -q --depth 2 https://github.com/turian/surge 83b3c17c7f1ae9a349d58dd5c8c9d7fbe916c9a1 && git checkout -q FETCH_HEAD
+          git submodule update -q --init --recursive --depth 1 --jobs 8
+          if [ "${{ matrix.job }}" = without ]; then git checkout -q HEAD~1 -- src/common src/surge-fx; fi
+          git status --short
+      - name: Build
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          cmake -S . -B ignore/build -GNinja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build ignore/build --target ${{ matrix.job == 'plugin' && 'surge-fx_VST3' || 'surge-testrunner' }}
+      - name: The new test
+        if: matrix.job != 'plugin'
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          code=0; $RUN "$TEST" > out.txt 2>&1 || code=$?
+          cat out.txt
+          if [ "${{ matrix.job }}" = with ]; then exit $code; fi
+          [ $code -ne 0 ] && grep -q 'REQUIRE( loaded' out.txt && ! grep -q SIGABRT out.txt
+      - name: Every Surge test
+        if: matrix.job == 'with'
+        run: |
+          cd "$RUNNER_TEMP/surge"
+          pids=(); for i in 0 1 2 3; do mkdir -p "$RUNNER_TEMP/home$i"; HOME="$RUNNER_TEMP/home$i" $RUN --shard-count 4 --shard-index $i > shard$i.txt 2>&1 & pids+=($!); done
+          bad=0; for i in 0 1 2 3; do wait ${pids[$i]} || { bad=1; grep -A8 FAILED shard$i.txt | head -60; }; tail -4 shard$i.txt; done; exit $bad
+      - name: Old and new plug-in sessions
+        if: matrix.job == 'plugin'
+        run: |
+          P=$(find "$RUNNER_TEMP/surge/ignore/build" -type d -name '*.vst3' | grep -i effects | head -1); echo "$P"
+          uv sync -q --locked --no-dev
+          xvfb-run -a uv run --no-sync python experiments/sessions.py "$P"
