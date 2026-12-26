@@ -34,6 +34,19 @@ jobs:
       - name: Build with the test only
         run: |
           cd "$RUNNER_TEMP/surge"
+          python3 - <<'P'
+          f = "src/common/dsp/effects/chowdsp/NeuronEffect.cpp"
+          s = open(f).read()
+          a = "        delay1.setDelay(delay1Smooth.getNextValue() * lfo_val);\n        delay2.setDelay(delay2Smooth.getNextValue() * lfo_val);\n"
+          assert s.count(a) == 1
+          s = s.replace(a, """        auto d1 = delay1Smooth.getNextValue(), d2 = delay2Smooth.getNextValue();
+                  if (!(d1 * lfo_val >= 0 && d2 * lfo_val >= 0 && d1 * lfo_val < (1 << 18) && d2 * lfo_val < (1 << 18)))
+                      fprintf(stderr, "TRACE k=%d d1=%g d2=%g mod=%g lfo=%g depth=%g rate=%g wave=%d freq=%g sep=%g\\n", k, d1, d2, modLFO.value(), lfo_val, *pd_float[neuron_lfo_depth], *pd_float[neuron_lfo_rate], *pd_int[neuron_lfo_wave], *pd_float[neuron_comb_freq], *pd_float[neuron_comb_sep]);
+                  delay1.setDelay(d1 * lfo_val);
+                  delay2.setDelay(d2 * lfo_val);
+          """)
+          open(f, "w").write("#include <cstdio>\n" + s)
+          P
           cmake -S . -B ignore/build -GNinja -DCMAKE_BUILD_TYPE=Debug
           cmake --build ignore/build --target surge-testrunner
       - name: The test must fail without the fix
@@ -45,6 +58,7 @@ jobs:
       - name: Build with the fix
         run: |
           cd "$RUNNER_TEMP/surge"
+          git checkout -q src/common
           git apply --include='src/common/*' "$PATCH"
           cmake --build ignore/build --target surge-testrunner
       - name: The test must pass with the fix
