@@ -1,6 +1,7 @@
 """Command line: probe, render, serve and profile."""
 
 import argparse
+import atexit
 import json
 import os
 import sys
@@ -9,7 +10,13 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TextIO
 
-from surge_driver.renderer import InProcessRenderer, Isolation, answer_in_new_process
+from surge_driver.copies import CopyingProcess, answer_in_copies
+from surge_driver.renderer import (
+    InProcessRenderer,
+    Isolation,
+    answer_elsewhere,
+    answer_in_new_process,
+)
 from surge_driver.wire import Reply, Setting, parse_setting, to_line
 
 DEFAULT_PLUGIN = Path("/usr/lib/vst3/Surge XT Effects.vst3")
@@ -31,6 +38,8 @@ def _arguments() -> argparse.Namespace:
         "--set", type=_setting, action="append", default=[], metavar="INDEX=RAW", dest="settings"
     )
     commands.add_parser("render", help="read one JSON request from stdin and print one reply")
+    copies = commands.add_parser("copies", help="what `serve --isolation copy` starts")
+    copies.add_argument("--seconds", type=float, required=True, help="the limit for one file")
     serve = commands.add_parser("serve", help="answer JSON lines from stdin until it ends")
     serve.add_argument(
         "--isolation", type=Isolation, choices=list(Isolation), default=Isolation.FRESH_PROCESS
@@ -62,18 +71,26 @@ def _render(arguments: argparse.Namespace, out: TextIO) -> int:
     return 0 if reply.ok else 1
 
 
-def _serve(arguments: argparse.Namespace, out: TextIO) -> int:
-    answer: Callable[[str], Reply]
-    if arguments.isolation is Isolation.FRESH_PROCESS:
+def _answer(isolation: Isolation, plugin: Path) -> Callable[[str], Reply]:
+    if isolation is Isolation.FRESH_PROCESS:
+        return lambda line: answer_in_new_process(line, plugin)
+    if isolation is Isolation.COPY:
+        copying = CopyingProcess(plugin)
+        atexit.register(copying.close)
+        return lambda line: answer_elsewhere(line, copying.render)
+    reuse = isolation is Isolation.RESET_INSTANCE
+    return InProcessRenderer(plugin, reuse_instance=reuse).answer
 
-        def answer(line: str) -> Reply:
-            return answer_in_new_process(line, arguments.plugin)
-    else:
-        reuse = arguments.isolation is Isolation.RESET_INSTANCE
-        answer = InProcessRenderer(arguments.plugin, reuse_instance=reuse).answer
+
+def _serve(arguments: argparse.Namespace, out: TextIO) -> int:
+    answer = _answer(arguments.isolation, arguments.plugin)
     for line in sys.stdin:
         print(to_line(answer(line)), file=out, flush=True)
     return 0
+
+
+def _copies(arguments: argparse.Namespace, out: TextIO) -> int:
+    answer_in_copies(arguments.plugin, arguments.seconds, sys.stdin, out)
 
 
 def _profile(arguments: argparse.Namespace, out: TextIO) -> int:
@@ -89,5 +106,11 @@ def main() -> int:
     # A plug-in may print to stdout. Keep the real stdout for replies and send the rest to stderr.
     with os.fdopen(os.dup(1), "w", encoding="utf-8") as out:
         os.dup2(2, 1)
-        commands = {"probe": _probe, "render": _render, "serve": _serve, "profile": _profile}
+        commands = {
+            "probe": _probe,
+            "render": _render,
+            "serve": _serve,
+            "copies": _copies,
+            "profile": _profile,
+        }
         return commands[arguments.command](arguments, out)

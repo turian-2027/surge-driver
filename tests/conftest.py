@@ -51,7 +51,7 @@ class Run(NamedTuple):
     stuck_loads: int
 
 
-def try_serve(lines: list[str], isolation: str) -> Run:
+def try_serve(lines: list[str], isolation: str, seconds: float = SERVE_SECONDS) -> Run:
     """Send request lines to one `serve` process, and stop it if it takes too long.
 
     If the plug-in gets stuck while loading, start again and count it.
@@ -66,7 +66,7 @@ def try_serve(lines: list[str], isolation: str) -> Run:
             start_new_session=True,
         ) as process:
             try:
-                output, _ = process.communicate("\n".join(lines) + "\n", SERVE_SECONDS)
+                output, _ = process.communicate("\n".join(lines) + "\n", seconds)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 return Run("hangs", [], stuck_loads)
@@ -101,9 +101,11 @@ def airwindows_settings(inner_effect: str, knobs: dict[str, float]) -> dict[int,
     return settings
 
 
-def serve(lines: list[str], isolation: str = "fresh-process") -> list[Reply]:
+def serve(
+    lines: list[str], isolation: str = "fresh-process", seconds: float = SERVE_SECONDS
+) -> list[Reply]:
     """Send request lines to one `serve` process that must end well, and return its replies."""
-    run = try_serve(lines, isolation)
+    run = try_serve(lines, isolation, seconds)
     assert run.status == "ok", run
     return run.replies
 
