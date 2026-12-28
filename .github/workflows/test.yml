@@ -15,7 +15,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -50,7 +50,7 @@ jobs:
             echo "DISPLAY_WRAPPER=xvfb-run -a" >> "$GITHUB_ENV"
           fi
       - run: $DISPLAY_WRAPPER make test
-        timeout-minutes: 5
+        timeout-minutes: 15
       - name: Profile
         if: ${{ !cancelled() }}
         run: |

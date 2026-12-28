@@ -35,25 +35,28 @@ echo '{"input_path": "in.wav", "output_path": "out.wav", "effect": "EQ", "settin
   | uv run surge-driver render
 ```
 
-Some effects draw random numbers and differ on every render. Add `"seed": 7` to a request to choose those numbers: the same seed gives the same file, and another seed gives another draw. A seed needs a C compiler (`cc`) and `serve` with its default `fresh-process`. Everything else refuses it.
+Some effects draw random numbers and differ on every render. Add `"seed": 7` to a request to choose those numbers: the same seed gives the same file, and another seed gives another draw. A seed needs a C compiler (`cc`) and `serve` with its default `fresh-process`, or with `copy`. Everything else refuses it.
 
 `serve` takes the same requests, one per line on stdin, and prints one reply line for each, in order. A bad request gets an error reply and does not stop it. It exits when its input ends.
 
 | `serve --isolation` | Each request gets |
 | --- | --- |
 | `fresh-process` (default) | a new process |
+| `copy` | a copy of one process that has made the plug-in and played nothing |
 | `fresh-instance` | a new plug-in instance in the same process |
 | `reset-instance` | the same instance, with a new effect object, then a reset |
+
+**`copy` gives the same bytes as `fresh-process`, and saves most of the time.** Starting Python and making the plug-in take most of a request, and `copy` does both only once. Each copy plays one file and ends, so nothing of one request can reach the next. [copies.c](src/surge_driver/copies.c) explains what a copy needs to be like a fresh process, and [test_copies.py](tests/test_copies.py) compares the bytes for every effect. It needs a C compiler, too.
 
 ## When the plug-in gets stuck
 
 Surge XT Effects 1.4.0 has a race while it loads: now and then its message thread dies and loading never finishes. [loading.py](src/surge_driver/loading.py) explains it. The driver gives loading 5 seconds, then prints a message to stderr and ends that process with exit code 75.
 
-- With `fresh-process`, `serve` then starts another process, up to three in all. `load_attempts` in the reply says how many it took.
+- With `fresh-process`, `serve` then starts another process, up to three in all. `load_attempts` in the reply says how many it took. `copy` does the same when it makes the plug-in, before its first copy.
 - With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
 - `render`, `probe` and `profile` also exit with code 75.
 
-A `fresh-process` render is stopped after 600 seconds. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` render, that render carries on and may leave a file ending in `.unfinished`.
+A `fresh-process` render is stopped after 600 seconds, and a `copy` after 60. The reply is then an error that says so. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` render, that render carries on and may leave a file ending in `.unfinished`.
 
 Each render first deletes any older file at its output path, and the new file gets that name only when the render has succeeded. So a failed render leaves no file there. A line that is not a valid request is refused and deletes nothing. The output path must not be the input file.
 

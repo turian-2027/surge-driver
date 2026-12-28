@@ -2,6 +2,7 @@
 
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,10 @@ _WAIT_SECONDS = 10.0
 _NAME_STEPS = 2000  # many more than Airwindows has inner effects
 
 
+def _wait_a_moment() -> None:
+    time.sleep(0.01)
+
+
 class PluginError(RuntimeError):
     """The plug-in did not behave the way this driver needs."""
 
@@ -36,6 +41,8 @@ class SurgeEffects:
     """
 
     def __init__(self, plugin_path: Path) -> None:
+        # What to do between two looks at the settings that the plug-in is about to rename.
+        self.wait: Callable[[], None] = _wait_a_moment
         with load_deadline():
             self._plugin = VST3Plugin(str(plugin_path))
         # pedalboard guesses this from random noise, so fix it to keep every run the same.
@@ -139,7 +146,7 @@ class SurgeEffects:
         deadline = time.monotonic() + _WAIT_SECONDS
         previous = before
         while time.monotonic() < deadline:
-            time.sleep(0.01)
+            self.wait()
             names = self._names()
             if names != before and names == previous:
                 return

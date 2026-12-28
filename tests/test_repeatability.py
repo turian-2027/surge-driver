@@ -158,6 +158,19 @@ def _variants(effect: str, knobs: dict[str, int]) -> dict[str, dict[int, float]]
     }
 
 
+def _settings(knobs: dict[str, dict[str, int]]) -> dict[Case, dict[int, float]]:
+    return {
+        Case(effect, variant): values
+        for effect, names in knobs.items()
+        for variant, values in _variants(effect, names).items()
+    }
+
+
+def cases_of_every_effect(source: Path, folder: Path) -> dict[Case, dict[int, float]]:
+    """Return the settings of every case, for other tests."""
+    return _settings(_read_knobs(source, folder))
+
+
 def _long_echo(source: Path, folder: Path, knobs: dict[str, int]) -> str:
     output = folder / "echo.wav"
     feedback, mix = _find(knobs, "Feedback"), _find(knobs, "Mix")
@@ -178,11 +191,7 @@ def setup(
     source = make_input("repeat", synthetic_sound())
     odd_source = make_input("odd", synthetic_sound(47 * BLOCK_FRAMES + 7))
     knobs = _read_knobs(source, folder)
-    settings = {
-        Case(effect, variant): values
-        for effect, names in knobs.items()
-        for variant, values in _variants(effect, names).items()
-    }
+    settings = _settings(knobs)
 
     def render_all(attempt: str) -> dict[Case, Run]:
         def once(case: Case) -> Run:
