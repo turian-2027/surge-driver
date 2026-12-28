@@ -56,7 +56,7 @@ Surge XT Effects 1.4.0 has a race while it loads: now and then its message threa
 - With the other two, `serve` itself exits with code 75, because the stuck thread cannot be freed. Requests without a reply were not rendered. `reset-instance` loads the plug-in once, while `fresh-instance` runs the risk at every request.
 - `render`, `probe` and `profile` also exit with code 75.
 
-A `fresh-process` render is stopped after 600 seconds, and a `copy` after 60. The reply is then an error that says so. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` render, that render carries on and may leave a file ending in `.unfinished`.
+A `fresh-process` render is stopped after 600 seconds, and a `copy` after 60. The reply is then an error that says so. The other two have no limit once the plug-in is loaded. If `serve` itself is killed during a `fresh-process` or `copy` render, that render carries on, up to its limit, and may leave a file ending in `.unfinished`.
 
 Each render first deletes any older file at its output path, and the new file gets that name only when the render has succeeded. So a failed render leaves no file there. A line that is not a valid request is refused and deletes nothing. The output path must not be the input file.
 

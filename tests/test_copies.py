@@ -154,8 +154,18 @@ def test_a_copy_plays_what_a_fresh_process_plays(
 def test_this_comparison_hears_an_earlier_file(
     lines: dict[str, str], fresh: dict[str, Heard], tmp_path: Path
 ) -> None:
-    """If one plug-in played every file, the comparison would notice. So it can fail."""
-    names = [name for name in fresh if name.endswith(f"seed {SEEDS[0]}")]
+    """If one plug-in played every file, the comparison would notice. So it can fail.
+
+    One plug-in takes no seed. So this keeps the cases that play the same file with either seed. In
+    those, only an earlier file can make a difference.
+    """
+    first, second = (f", seed {seed}" for seed in SEEDS)
+    names = [
+        name
+        for name in fresh
+        if name.endswith(first) and fresh.get(name.removesuffix(first) + second) == fresh[name]
+    ]
+    assert len(names) > OTHERS
     unseeded = [json.dumps({**json.loads(lines[name]), "seed": None}) for name in names]
     heard = _serve_all(unseeded, tmp_path / "shared", "reset-instance")
     assert any(one != fresh[name] for name, one in zip(names, heard, strict=True))

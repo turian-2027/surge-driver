@@ -147,10 +147,13 @@ class _Original:
             traceback.print_exc()
             return -1
         if copy == 0:
-            code = self._preloaded.surge_driver_own_sockets()
-            if code != 0:
+            try:
+                if self._preloaded.surge_driver_own_sockets() != 0:
+                    os._exit(1)
+                threading.Thread(target=self._play_and_end, daemon=True).start()
+            except RuntimeError:  # no thread, so nobody would play or answer
+                traceback.print_exc()
                 os._exit(1)
-            threading.Thread(target=self._play_and_end, daemon=True).start()
         return copy
 
     def _play_and_end(self) -> None:
